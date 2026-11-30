@@ -494,6 +494,43 @@ function PayrollContent() {
     URL.revokeObjectURL(url);
   };
 
+  // Export EPFO Electronic Challan cum Return (ECR) File for Indian PF Compliance
+  const handleExportEpfoEcr = () => {
+    if (!slips || slips.length === 0) {
+      alert('No payroll slips available for the selected month.');
+      return;
+    }
+
+    const lines: string[] = [];
+    slips.forEach((slip) => {
+      const emp = employees.find((e) => e.id === slip.employeeId);
+      const uan = (slip as any).epfoUan || slip.uan || emp?.epfoUan || 'NOT_CONFIGURED';
+      const gross = Math.round(slip.grossSalary || 0);
+      const basic = Math.round(slip.basicPay || 0);
+      const epfWage = Math.min(basic, 15000);
+      const epsWage = Math.min(basic, 15000);
+      const edliWage = Math.min(basic, 15000);
+
+      const eeShare = Math.round(slip.providentFund || Math.round(epfWage * 0.12));
+      const epsShare = Math.round(epsWage * 0.0833);
+      const erShare = Math.max(0, eeShare - epsShare);
+      const ncpDays = Math.round(slip.lopDays || 0);
+
+      lines.push(`${uan}#~#${slip.employeeName}#~#${gross}#~#${epfWage}#~#${epsWage}#~#${edliWage}#~#${eeShare}#~#${epsShare}#~#${erShare}#~#${ncpDays}#~#0`);
+    });
+
+    const ecrContent = lines.join('\r\n');
+    const blob = new Blob([ecrContent], { type: 'text/plain;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `EPFO_ECR_${tenant?.slug || 'company'}_${selectedMonth}.txt`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-6 max-w-6xl pb-12">
       {/* Top Header */}
@@ -563,6 +600,17 @@ function PayrollContent() {
             >
               <Building2 className="w-3.5 h-3.5 text-emerald-600" />
               <span>Bank Batch (NEFT)</span>
+            </button>
+          )}
+
+          {!isEmployeeOnly && (
+            <button
+              onClick={handleExportEpfoEcr}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-800 font-semibold text-xs border border-purple-300 shadow-2xs transition-all cursor-pointer"
+              title="Download EPFO ECR Electronic File for PF Compliance Filing"
+            >
+              <FileText className="w-3.5 h-3.5 text-purple-600" />
+              <span>EPFO ECR</span>
             </button>
           )}
 

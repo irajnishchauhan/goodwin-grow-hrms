@@ -114,13 +114,17 @@ export async function PATCH(
     }
 
     const body = await req.json();
-    const { regularizationId, status, reviewedBy, comment } = body;
+    const { regularizationId, regularizationIds, status, reviewedBy, comment } = body;
     db.invalidateCache(tenant.id);
     db.invalidateCache(tenantSlug);
 
-    if (!regularizationId || !status) {
+    const idsToProcess: string[] = regularizationIds && Array.isArray(regularizationIds) && regularizationIds.length > 0
+      ? regularizationIds
+      : regularizationId ? [regularizationId] : [];
+
+    if (idsToProcess.length === 0 || !status) {
       return NextResponse.json(
-        { success: false, error: 'Regularization ID and status required' },
+        { success: false, error: 'Regularization ID(s) and status required' },
         { status: 400 }
       );
     }
@@ -130,28 +134,34 @@ export async function PATCH(
       db.syncRegularizations(supaRegs);
     }
 
-    const updated = db.updateRegularizationStatus(
-      tenant.id,
-      regularizationId,
-      status,
-      reviewedBy || 'Manager Approver',
-      comment
-    );
+    const updatedList = [];
+    for (const rId of idsToProcess) {
+      const updated = db.updateRegularizationStatus(
+        tenant.id,
+        rId,
+        status,
+        reviewedBy || 'Manager Approver',
+        comment
+      );
 
-    await SupabaseStore.saveRegularization(updated);
+      if (updated) {
+        await SupabaseStore.saveRegularization(updated);
 
-    if (status === 'APPROVED') {
-      const att = db.getAttendance(tenant.id, updated.attendanceDate).find((a) => a.employeeId === updated.employeeId);
-      if (att) {
-        await SupabaseStore.saveAttendance(att);
+        if (status === 'APPROVED') {
+          const att = db.getAttendance(tenant.id, updated.attendanceDate).find((a) => a.employeeId === updated.employeeId);
+          if (att) {
+            await SupabaseStore.saveAttendance(att);
+          }
+        }
+        updatedList.push(updated);
       }
     }
 
     return NextResponse.json(
       {
         success: true,
-        message: `Regularization request ${status === 'APPROVED' ? 'approved' : 'rejected'} successfully`,
-        data: updated
+        message: `${updatedList.length} Regularization request(s) ${status === 'APPROVED' ? 'approved' : 'rejected'} successfully`,
+        data: updatedList.length === 1 ? updatedList[0] : updatedList
       },
       { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate' } }
     );

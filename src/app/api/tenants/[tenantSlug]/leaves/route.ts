@@ -211,12 +211,16 @@ export async function PATCH(
     }
 
     const body = await req.json();
-    const { leaveId, status, reviewedBy, comment } = body;
+    const { leaveId, leaveIds, status, reviewedBy, comment } = body;
     db.invalidateCache(tenant.id);
     db.invalidateCache(tenantSlug);
 
-    if (!leaveId || !status) {
-      return NextResponse.json({ success: false, error: 'Leave ID and new status required' }, { status: 400 });
+    const idsToProcess: string[] = leaveIds && Array.isArray(leaveIds) && leaveIds.length > 0
+      ? leaveIds
+      : leaveId ? [leaveId] : [];
+
+    if (idsToProcess.length === 0 || !status) {
+      return NextResponse.json({ success: false, error: 'Leave ID(s) and new status required' }, { status: 400 });
     }
 
     // Always sync existing leave applications from Supabase first
@@ -225,23 +229,27 @@ export async function PATCH(
       db.syncLeaveApplications(supaApplications);
     }
 
-    const updated = db.updateLeaveStatus(tenant.id, leaveId, status, reviewedBy || 'HR Admin', comment);
-    if (updated) {
-      await SupabaseStore.updateLeaveStatus(
-        tenant.id,
-        leaveId,
-        status,
-        reviewedBy || 'HR Admin',
-        comment || (status === 'APPROVED' ? 'Approved by HR' : 'Rejected')
-      );
-      await SupabaseStore.saveLeaveApplication(updated);
+    const updatedList = [];
+    for (const lId of idsToProcess) {
+      const updated = db.updateLeaveStatus(tenant.id, lId, status, reviewedBy || 'HR Admin', comment);
+      if (updated) {
+        await SupabaseStore.updateLeaveStatus(
+          tenant.id,
+          lId,
+          status,
+          reviewedBy || 'HR Admin',
+          comment || (status === 'APPROVED' ? 'Approved by HR' : 'Rejected')
+        );
+        await SupabaseStore.saveLeaveApplication(updated);
+        updatedList.push(updated);
+      }
     }
 
     return NextResponse.json(
       {
         success: true,
-        message: `Leave status updated to ${status}`,
-        data: updated
+        message: `${updatedList.length} leave application(s) updated to ${status}`,
+        data: updatedList.length === 1 ? updatedList[0] : updatedList
       },
       { headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate' } }
     );

@@ -35,6 +35,8 @@ export default function TenantLeavesPage() {
   const [activeTab, setActiveTab] = useState<'applications' | 'policies' | 'holidays'>(
     tabParam === 'types' || tabParam === 'policies' ? 'policies' : tabParam === 'holidays' ? 'holidays' : 'applications'
   );
+  const [selectedLeaveIds, setSelectedLeaveIds] = useState<string[]>([]);
+  const [bulkLeaveSubmitting, setBulkLeaveSubmitting] = useState(false);
 
   useEffect(() => {
     const t = searchParams?.get('tab');
@@ -176,6 +178,32 @@ export default function TenantLeavesPage() {
       }
     } catch (e) {
       console.error(e);
+    }
+  };
+
+  const handleBulkStatusUpdate = async (status: 'APPROVED' | 'REJECTED') => {
+    if (selectedLeaveIds.length === 0) return;
+    setBulkLeaveSubmitting(true);
+    try {
+      const res = await fetch(`/api/tenants/${tenantSlug}/leaves`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          leaveIds: selectedLeaveIds,
+          status,
+          reviewedBy: isManager ? 'Reporting Manager' : 'HR Admin',
+          comment: status === 'APPROVED' ? 'Approved in bulk' : 'Rejected in bulk'
+        })
+      });
+      const json = await res.json();
+      if (json.success) {
+        setSelectedLeaveIds([]);
+        fetchLeaveData();
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setBulkLeaveSubmitting(false);
     }
   };
 
@@ -446,20 +474,90 @@ export default function TenantLeavesPage() {
 
       {/* Tab: Leave Applications & Approvals */}
       {activeTab === 'applications' && (
-        <div className="space-y-6">
+        <div className="space-y-4">
+          {/* Bulk Action Bar */}
+          {!isEmployeeOnly && selectedLeaveIds.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-slate-900 text-white shadow-lg animate-fade-in">
+              <span className="font-bold text-xs">
+                {selectedLeaveIds.length} leave application(s) selected
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleBulkStatusUpdate('APPROVED')}
+                  disabled={bulkLeaveSubmitting}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Approve Selected ({selectedLeaveIds.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBulkStatusUpdate('REJECTED')}
+                  disabled={bulkLeaveSubmitting}
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition-all disabled:opacity-50 cursor-pointer"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  <span>Reject Selected</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedLeaveIds([])}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+                >
+                  Deselect All
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Leave Applications Table */}
           <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-xs">
             <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
               <h3 className="text-sm font-bold text-slate-900">
                 {isEmployeeOnly ? 'My Leave Requests' : 'Leave Requests & Approvals'}
               </h3>
-              <span className="text-xs text-slate-500 font-medium">{visibleApplications.length} Request(s)</span>
+              <div className="flex items-center gap-3">
+                {!isEmployeeOnly && visibleApplications.filter(a => a.status === 'PENDING').length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allPending = visibleApplications.filter(a => a.status === 'PENDING').map(a => a.id);
+                      setSelectedLeaveIds(allPending);
+                    }}
+                    className="text-xs font-bold text-emerald-600 hover:text-emerald-700 cursor-pointer"
+                  >
+                    Select All Pending ({visibleApplications.filter(a => a.status === 'PENDING').length})
+                  </button>
+                )}
+                <span className="text-xs text-slate-500 font-medium">{visibleApplications.length} Request(s)</span>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-700">
                 <thead className="bg-slate-50 uppercase font-semibold text-[10px] text-slate-500 tracking-wider border-b border-slate-200">
                   <tr>
+                    {!isEmployeeOnly && (
+                      <th className="w-10 px-4 py-3.5 text-center">
+                        <input
+                          type="checkbox"
+                          checked={
+                            selectedLeaveIds.length === visibleApplications.filter(a => a.status === 'PENDING').length &&
+                            visibleApplications.filter(a => a.status === 'PENDING').length > 0
+                          }
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setSelectedLeaveIds(visibleApplications.filter(a => a.status === 'PENDING').map(a => a.id));
+                            } else {
+                              setSelectedLeaveIds([]);
+                            }
+                          }}
+                          className="w-3.5 h-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                          title="Select all pending"
+                        />
+                      </th>
+                    )}
                     <th className="px-6 py-3.5">Employee</th>
                     <th className="px-6 py-3.5">Leave Type</th>
                     <th className="px-6 py-3.5">Leave Duration / Period</th>
@@ -472,7 +570,7 @@ export default function TenantLeavesPage() {
                 <tbody className="divide-y divide-slate-200">
                   {visibleApplications.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-6 py-8 text-center text-slate-500 text-xs">
+                      <td colSpan={!isEmployeeOnly ? 8 : 7} className="px-6 py-8 text-center text-slate-500 text-xs">
                         {isEmployeeOnly
                           ? 'You have no submitted leave applications on record.'
                           : 'No leave applications found for this tenant workspace.'}
@@ -481,6 +579,26 @@ export default function TenantLeavesPage() {
                   ) : (
                     visibleApplications.map((app) => (
                       <tr key={app.id} className="hover:bg-slate-50/80 transition-colors">
+                        {!isEmployeeOnly && (
+                          <td className="w-10 px-4 py-4 text-center">
+                            {app.status === 'PENDING' ? (
+                              <input
+                                type="checkbox"
+                                checked={selectedLeaveIds.includes(app.id)}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setSelectedLeaveIds((prev) => [...prev, app.id]);
+                                  } else {
+                                    setSelectedLeaveIds((prev) => prev.filter((id) => id !== app.id));
+                                  }
+                                }}
+                                className="w-3.5 h-3.5 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                              />
+                            ) : (
+                              <span className="text-slate-300">—</span>
+                            )}
+                          </td>
+                        )}
                         <td className="px-6 py-4 font-bold text-slate-900">{app.employeeName}</td>
                         <td className="px-6 py-4 font-medium text-slate-700">{app.leaveTypeName}</td>
                         <td className="px-6 py-4">
