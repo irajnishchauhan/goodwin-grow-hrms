@@ -59,6 +59,7 @@ export async function GET(
     const slipEmpIds = new Set(slips.map((s) => s.employeeId));
     const hasMissingActiveEmps = activeEmployees.some((e) => !slipEmpIds.has(e.id));
 
+    // Always ensure fresh calculations for unfinalized PENDING slips or missing employees
     if (slips.length === 0 || hasMissingActiveEmps) {
       const freshlyGenerated = db.generatePayrollRun(tenant.id, targetMonth);
       const newlyAdded = freshlyGenerated.filter((s) => !slipEmpIds.has(s.employeeId));
@@ -69,6 +70,10 @@ export async function GET(
     }
 
     if (slips.length > 0) {
+      // Recompute unfinalized PENDING slips against live attendance & holidays to eliminate stale LOP/payable days
+      const freshlyGenerated = db.generatePayrollRun(tenant.id, targetMonth);
+      const freshlyByEmpId = new Map(freshlyGenerated.map((s) => [s.employeeId, s]));
+
       // Filter out test/benchmark records to evaluate real payable attendance
       const validAttendance = (supaAtt || []).filter((a) => {
         if (!a.date.startsWith(targetMonth)) return false;
@@ -83,10 +88,12 @@ export async function GET(
       );
 
       // Strict enforcement of "No Entry = No Pay" (checking both attendance & approved leaves)
-      // Also always keep non-paid slip display/bank/KYC fields synced with Employee Directory
+      // Strictly sync PENDING slips with fresh attendance calculations
       slips = slips.map((slip) => {
         const emp = empById.get(slip.employeeId);
-        const enrichedSlip = {
+        const freshSlip = freshlyByEmpId.get(slip.employeeId);
+
+        let enrichedSlip = {
           ...slip,
           employeeName: emp ? `${emp.firstName} ${emp.lastName}` : slip.employeeName,
           employeeCode: emp?.employeeCode || slip.employeeCode,
@@ -102,6 +109,26 @@ export async function GET(
           workLocation: emp?.workLocation || slip.workLocation,
           joiningDate: emp?.joiningDate || slip.joiningDate
         };
+
+        // If slip is PENDING payment and fresh calculations are available, apply fresh payable days & salary figures
+        if (enrichedSlip.paymentStatus !== 'PAID' && freshSlip) {
+          enrichedSlip = {
+            ...enrichedSlip,
+            payableDays: freshSlip.payableDays,
+            lopDays: freshSlip.lopDays,
+            basicPay: freshSlip.basicPay,
+            hra: freshSlip.hra,
+            specialAllowance: freshSlip.specialAllowance,
+            grossSalary: freshSlip.grossSalary,
+            providentFund: 0,
+            esi: 0,
+            professionalTax: 0,
+            taxDeduction: 0,
+            totalDeductions: 0,
+            netPay: freshSlip.netPay
+          };
+          SupabaseStore.saveSalarySlip(enrichedSlip).catch(() => {});
+        }
 
         const empAtt = validAttendance.filter((a) => a.employeeId === slip.employeeId);
         const empLeaves = monthApprovedLeaves.filter((l) => l.employeeId === slip.employeeId);

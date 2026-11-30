@@ -1048,12 +1048,26 @@ class HRMSDataStore {
       }
 
       const currentCount = existingEmployees.length + importedEmployees.length;
-      if (currentCount >= tenant.maxEmployees) {
-        errors.push({ row: rowNum, email: row.workEmail, reason: `Plan capacity exceeded (${tenant.maxEmployees} seats)` });
+      const maxCapacity = tenant.maxEmployees || 500;
+      if (currentCount >= maxCapacity) {
+        errors.push({ row: rowNum, email: row.workEmail, reason: `Plan capacity exceeded (${maxCapacity} seats)` });
         return;
       }
 
-      const empCode = `${tenant.companyCode}-${1000 + currentCount + 1}`;
+      let maxNum = 1000;
+      for (const e of [...existingEmployees, ...importedEmployees]) {
+        const match = (e.employeeCode || '').match(/(\d+)$/);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          if (!isNaN(num) && num > maxNum) maxNum = num;
+        }
+      }
+      let nextCodeNum = Math.max(maxNum + 1, 1000 + currentCount + 1);
+      const usedCodes = new Set([...existingEmployees, ...importedEmployees].map((e) => e.employeeCode));
+      while (usedCodes.has(`${tenant.companyCode}-${nextCodeNum}`)) {
+        nextCodeNum += 1;
+      }
+      const empCode = `${tenant.companyCode}-${nextCodeNum}`;
       const newEmp: Employee = {
         id: `emp-${tenant.slug}-${Date.now()}-${rowNum}`,
         tenantId,
@@ -1191,15 +1205,36 @@ class HRMSDataStore {
     if (!tenant) throw new Error('Tenant not found');
 
     const currentCount = this.getEmployees(tenantId).length;
-    if (currentCount >= tenant.maxEmployees) {
-      throw new Error(`Employee capacity limit (${tenant.maxEmployees}) reached for this plan.`);
+    const maxCapacity = tenant.maxEmployees || 500;
+    if (currentCount >= maxCapacity) {
+      throw new Error(`Employee capacity limit (${maxCapacity}) reached for this plan.`);
     }
 
-    const dept = this.departments.find((d) => d.id === data.departmentId && d.tenantId === tenantId);
+    const dept = this.departments.find(
+      (d) => d.id === data.departmentId && (d.tenantId === tenantId || d.tenantId === tenant.slug || d.tenantId === tenant.id)
+    );
     const departmentName = dept ? dept.name : 'General';
 
     const empId = `emp-${tenant.slug}-${Date.now()}`;
-    const employeeCode = `${tenant.companyCode}-${1000 + currentCount + 1}`;
+    
+    // Collision-free sequential employeeCode generator
+    const existingEmployees = this.getEmployees(tenantId);
+    let maxCodeNumber = 1000;
+    for (const e of existingEmployees) {
+      const match = (e.employeeCode || '').match(/(\d+)$/);
+      if (match) {
+        const num = parseInt(match[1], 10);
+        if (!isNaN(num) && num > maxCodeNumber) {
+          maxCodeNumber = num;
+        }
+      }
+    }
+    let nextNum = Math.max(maxCodeNumber + 1, 1000 + currentCount + 1);
+    const existingCodes = new Set(existingEmployees.map((e) => e.employeeCode));
+    while (existingCodes.has(`${tenant.companyCode}-${nextNum}`)) {
+      nextNum += 1;
+    }
+    const employeeCode = `${tenant.companyCode}-${nextNum}`;
 
     const newEmp: Employee = {
       id: empId,
@@ -2269,8 +2304,10 @@ class HRMSDataStore {
       (h) => h.tenantId === tenantId && h.date.startsWith(month)
     );
 
-    // Tenant weekly off days configuration (default empty for Goodwin HRMS where Saturday & Sunday are working)
-    const weeklyOffDays = tenant.weeklyOffDays || [];
+    // Tenant weekly off days configuration (defaults to ['SUNDAY'] for standard 6-day work week if not configured)
+    const weeklyOffDays = (tenant.weeklyOffDays && tenant.weeklyOffDays.length > 0)
+      ? tenant.weeklyOffDays
+      : ['SUNDAY'];
 
     // Filter attendance records for this tenant in the target month (excluding test/benchmark entries)
     const tenantAttendance = this.attendance.filter((a) => {
@@ -2305,7 +2342,11 @@ class HRMSDataStore {
           halfDays += 1;
         } else if (a.status === 'PRESENT' || a.status === 'LATE_ENTRY') {
           const hours = a.workingHours || 0;
-          if (hours >= 7.0 || (a.clockInTime && a.clockOutTime && a.clockInTime !== a.clockOutTime && hours >= 4.0)) {
+          if (
+            hours >= 7.0 ||
+            (a.clockInTime && a.clockOutTime && a.clockInTime !== a.clockOutTime && hours >= 4.0) ||
+            (a.clockInTime && !a.clockOutTime && a.status === 'PRESENT')
+          ) {
             presentFullDays += 1;
           } else if (hours >= 4.0) {
             halfDays += 1;
