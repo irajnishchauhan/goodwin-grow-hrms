@@ -2389,7 +2389,7 @@ class HRMSDataStore {
         }
       });
 
-      // Count paid weekly offs (if tenant has configured weekly offs and day was not worked)
+      // Count paid weekly offs (with Keka Enterprise Sandwich Rule support)
       let paidWeeklyOffDays = 0;
       if (weeklyOffDays.length > 0) {
         for (let d = 1; d <= totalCalendarDays; d++) {
@@ -2399,7 +2399,23 @@ class HRMSDataStore {
             const dayNames = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
             const currentDayName = dayNames[dateObj.getDay()];
             if (weeklyOffDays.includes(currentDayName)) {
-              paidWeeklyOffDays += 1;
+              // If tenant has sandwichLeavePolicy enabled:
+              // Check if both day immediately before (d-1) and after (d+1) are unexcused absences or leaves
+              let isSandwiched = false;
+              if (tenant.sandwichLeavePolicy && d > 1 && d < totalCalendarDays) {
+                const prevDStr = `${month}-${String(d - 1).padStart(2, '0')}`;
+                const nextDStr = `${month}-${String(d + 1).padStart(2, '0')}`;
+                const prevPunched = punchedDates.has(prevDStr);
+                const nextPunched = punchedDates.has(nextDStr);
+                // If neither preceding nor succeeding day was worked/present, weekly off is unpaid sandwich leave
+                if (!prevPunched && !nextPunched) {
+                  isSandwiched = true;
+                }
+              }
+
+              if (!isSandwiched) {
+                paidWeeklyOffDays += 1;
+              }
             }
           }
         }
@@ -2440,13 +2456,53 @@ class HRMSDataStore {
         hra = Math.round(grossSalary * 0.25);
         specialAllowance = grossSalary - (basicPay + hra);
 
-        // Statutory deductions disabled (all set to 0 per company policy)
-        pt = 0;
-        esi = 0;
-        pf = 0;
-        tax = 0;
-        totalDeductions = 0;
-        netPay = Math.max(0, grossSalary);
+        // Keka Configurable Statutory deductions (Respects tenant.statutoryConfig)
+        const statConfig = tenant.statutoryConfig || {};
+
+        // 1. Employee Provident Fund (PF): 12% of basic, capped at standard statutory ₹1,800/mo if enabled
+        if (statConfig.pfEnabled && basicPay > 0 && grossSalary >= 15000) {
+          pf = Math.min(1800, Math.round(basicPay * 0.12));
+        } else {
+          pf = 0;
+        }
+
+        // 2. Employee State Insurance (ESI): 0.75% of gross if gross <= ₹21,000/mo and enabled
+        if (statConfig.esiEnabled && grossSalary > 0 && grossSalary <= 21000) {
+          esi = Math.round(grossSalary * 0.0075);
+        } else {
+          esi = 0;
+        }
+
+        // 3. Professional Tax (PT): Standard state slab (e.g., MP / Karnataka / Maharashtra) if enabled
+        if (statConfig.ptEnabled) {
+          if (grossSalary > 20000) pt = 208;
+          else if (grossSalary > 15000) pt = 150;
+          else pt = 0;
+        } else {
+          pt = 0;
+        }
+
+        // 4. Income Tax (TDS) under New/Old Tax Regime if enabled
+        if (statConfig.tdsEnabled) {
+          const annualGross = grossSalary * 12;
+          const regime = emp.taxRegime || 'NEW';
+          const taxable = Math.max(0, annualGross - 75000);
+          if (taxable > 700000) {
+            let annualTax = 0;
+            if (taxable > 1500000) annualTax = 15000 + 30000 + 45000 + 60000 + (taxable - 1500000) * 0.30;
+            else if (taxable > 1200000) annualTax = 15000 + 30000 + 45000 + (taxable - 1200000) * 0.20;
+            else if (taxable > 900000) annualTax = 15000 + 30000 + (taxable - 900000) * 0.15;
+            else annualTax = 15000 + (taxable - 600000) * 0.10;
+            tax = Math.round((annualTax * 1.04) / 12);
+          } else {
+            tax = 0;
+          }
+        } else {
+          tax = 0;
+        }
+
+        totalDeductions = pt + pf + esi + tax;
+        netPay = Math.max(0, grossSalary - totalDeductions);
       } else {
         payableDays = 0;
       }

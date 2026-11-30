@@ -383,11 +383,18 @@ export function buildDailyWorkforceRoster({
         isHistoricalDate
       );
 
+      // Check if day was worked on a scheduled Weekly Off or Public Holiday (Keka Comp-Off candidate)
+      const matchedHoliday = holidays?.find((h) => h.date === date);
+      const isHolidayOrOffWorked = (isWeeklyOff || Boolean(matchedHoliday)) && (evalResult.workingHours >= 4.0 || punch.workingHours >= 4.0);
+
       // Determine final status
       let finalStatus: AttendanceStatus;
       let finalNote: string;
 
-      if (isHalfDayLeave) {
+      if (isHolidayOrOffWorked) {
+        finalStatus = 'PRESENT';
+        finalNote = punch.notes || (isWeeklyOff ? 'Worked on Weekly Off (Comp-Off Eligible)' : `Worked on Holiday: ${matchedHoliday?.name} (Comp-Off Eligible)`);
+      } else if (isHalfDayLeave) {
         // If employee took approved half-day leave and also punched in
         finalStatus = 'HALF_DAY';
         finalNote = punch.notes || `Approved Half-Day Leave (${approvedLeave?.halfDayPeriod === 'FIRST_HALF' ? '1st Half' : '2nd Half'}) + Worked ${evalResult.workingHours}h`;

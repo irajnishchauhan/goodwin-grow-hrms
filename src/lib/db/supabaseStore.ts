@@ -174,6 +174,19 @@ export class SupabaseStore {
         : [],
       lockedAttendanceMonths: (t.onboarding_checklist || []).find((s: any) => s.id === '__locked_attendance_months__')?.description?.split(',').filter(Boolean) || [],
       sandwichLeavePolicy: (t.onboarding_checklist || []).find((s: any) => s.id === '__sandwich_leave_policy__')?.description === 'true',
+      statutoryConfig: (t.onboarding_checklist || []).find((s: any) => s.id === '__statutory_config__')?.data || {
+        pfEnabled: false,
+        esiEnabled: false,
+        ptEnabled: false,
+        tdsEnabled: false,
+        ptState: 'Madhya Pradesh'
+      },
+      compOffPolicy: (t.onboarding_checklist || []).find((s: any) => s.id === '__compoff_policy__')?.data || {
+        enabled: true,
+        minHoursForFullDay: 7.0,
+        minHoursForHalfDay: 4.0
+      },
+      attendanceCutoffDay: Number((t.onboarding_checklist || []).find((s: any) => s.id === '__attendance_cutoff__')?.description) || 1,
       createdAt: t.created_at,
       updatedAt: t.updated_at
     };
@@ -237,6 +250,19 @@ export class SupabaseStore {
         : [],
       lockedAttendanceMonths: (t.onboarding_checklist || []).find((s: any) => s.id === '__locked_attendance_months__')?.description?.split(',').filter(Boolean) || [],
       sandwichLeavePolicy: (t.onboarding_checklist || []).find((s: any) => s.id === '__sandwich_leave_policy__')?.description === 'true',
+      statutoryConfig: (t.onboarding_checklist || []).find((s: any) => s.id === '__statutory_config__')?.data || {
+        pfEnabled: false,
+        esiEnabled: false,
+        ptEnabled: false,
+        tdsEnabled: false,
+        ptState: 'Madhya Pradesh'
+      },
+      compOffPolicy: (t.onboarding_checklist || []).find((s: any) => s.id === '__compoff_policy__')?.data || {
+        enabled: true,
+        minHoursForFullDay: 7.0,
+        minHoursForHalfDay: 4.0
+      },
+      attendanceCutoffDay: Number((t.onboarding_checklist || []).find((s: any) => s.id === '__attendance_cutoff__')?.description) || 1,
       createdAt: t.created_at,
       updatedAt: t.updated_at
     };
@@ -296,6 +322,35 @@ export class SupabaseStore {
         id: '__sandwich_leave_policy__',
         title: 'Sandwich Leave Policy',
         description: tenant.sandwichLeavePolicy ? 'true' : 'false',
+        completed: true,
+        route: ''
+      });
+    }
+    if (tenant.statutoryConfig) {
+      checklistWithMeta.push({
+        id: '__statutory_config__',
+        title: 'Statutory Compliance Settings',
+        description: 'PF, ESI, PT & TDS rules',
+        data: tenant.statutoryConfig,
+        completed: true,
+        route: ''
+      });
+    }
+    if (tenant.compOffPolicy) {
+      checklistWithMeta.push({
+        id: '__compoff_policy__',
+        title: 'Compensatory Off Policy',
+        description: 'Auto-credit comp-off on holiday/off punches',
+        data: tenant.compOffPolicy,
+        completed: true,
+        route: ''
+      });
+    }
+    if (tenant.attendanceCutoffDay !== undefined) {
+      checklistWithMeta.push({
+        id: '__attendance_cutoff__',
+        title: 'Attendance Cutoff Day',
+        description: String(tenant.attendanceCutoffDay),
         completed: true,
         route: ''
       });

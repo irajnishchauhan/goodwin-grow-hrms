@@ -24,6 +24,7 @@ export interface OnboardingStep {
   description: string;
   completed: boolean;
   route: string;
+  data?: any;
 }
 
 export interface Tenant {
@@ -60,6 +61,19 @@ export interface Tenant {
   weeklyOffDays?: string[]; // e.g. [] for 7-day operation with no weekly off, or ['SUNDAY']
   lockedAttendanceMonths?: string[]; // e.g. ['2026-10'] when payroll cycle is closed
   sandwichLeavePolicy?: boolean; // Indian Labor Standard: weekend sandwiched between leaves counts as leave
+  statutoryConfig?: {
+    pfEnabled?: boolean;
+    esiEnabled?: boolean;
+    ptEnabled?: boolean;
+    tdsEnabled?: boolean;
+    ptState?: string;
+  };
+  compOffPolicy?: {
+    enabled?: boolean;
+    minHoursForFullDay?: number;
+    minHoursForHalfDay?: number;
+  };
+  attendanceCutoffDay?: number; // e.g. 1 for calendar month or 26 for 26th-to-25th
   createdAt: string;
   updatedAt: string;
 }

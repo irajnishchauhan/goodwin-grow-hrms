@@ -120,11 +120,11 @@ export async function GET(
             hra: freshSlip.hra,
             specialAllowance: freshSlip.specialAllowance,
             grossSalary: freshSlip.grossSalary,
-            providentFund: 0,
-            esi: 0,
-            professionalTax: 0,
-            taxDeduction: 0,
-            totalDeductions: 0,
+            providentFund: freshSlip.providentFund,
+            esi: freshSlip.esi,
+            professionalTax: freshSlip.professionalTax,
+            taxDeduction: freshSlip.taxDeduction,
+            totalDeductions: freshSlip.totalDeductions,
             netPay: freshSlip.netPay
           };
           SupabaseStore.saveSalarySlip(enrichedSlip).catch(() => {});
@@ -157,26 +157,22 @@ export async function GET(
           return corrected;
         }
 
-        // Zero out any stale statutory deductions on PENDING slips
-        if (
-          enrichedSlip.paymentStatus !== 'PAID' &&
-          (enrichedSlip.totalDeductions > 0 ||
-            enrichedSlip.providentFund > 0 ||
-            enrichedSlip.esi > 0 ||
-            enrichedSlip.professionalTax > 0 ||
-            enrichedSlip.taxDeduction > 0)
-        ) {
-          const zeroedSlip = {
-            ...enrichedSlip,
-            providentFund: 0,
-            esi: 0,
-            professionalTax: 0,
-            taxDeduction: 0,
-            totalDeductions: 0,
-            netPay: Math.max(0, enrichedSlip.grossSalary)
-          };
-          SupabaseStore.saveSalarySlip(zeroedSlip).catch(() => {});
-          return zeroedSlip;
+        // If statutory deductions are disabled in tenant.statutoryConfig, zero them out on PENDING slips
+        const statConfig = tenant.statutoryConfig || {};
+        if (enrichedSlip.paymentStatus !== 'PAID' && !statConfig.pfEnabled && !statConfig.esiEnabled && !statConfig.ptEnabled && !statConfig.tdsEnabled) {
+          if (enrichedSlip.totalDeductions > 0 || enrichedSlip.providentFund > 0 || enrichedSlip.esi > 0 || enrichedSlip.professionalTax > 0 || enrichedSlip.taxDeduction > 0) {
+            const zeroedSlip = {
+              ...enrichedSlip,
+              providentFund: 0,
+              esi: 0,
+              professionalTax: 0,
+              taxDeduction: 0,
+              totalDeductions: 0,
+              netPay: Math.max(0, enrichedSlip.grossSalary)
+            };
+            SupabaseStore.saveSalarySlip(zeroedSlip).catch(() => {});
+            return zeroedSlip;
+          }
         }
 
         return enrichedSlip;

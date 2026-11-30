@@ -26,7 +26,8 @@ import {
   User,
   ArrowRight,
   ExternalLink,
-  Briefcase
+  Briefcase,
+  RefreshCw
 } from 'lucide-react';
 import { SalarySlip, Tenant } from '@/lib/types';
 import { useCurrentUser } from '@/lib/auth/useCurrentUser';
@@ -569,10 +570,11 @@ function PayrollContent() {
             <button
               onClick={handleRunPayroll}
               disabled={runningBatch || confirmingAll}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs shadow-xs transition-all disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-xs transition-all disabled:opacity-50 cursor-pointer"
+              title="Keka-style Re-run Payroll: Pull fresh attendance punches, regularizations & recalculate unfinalized slips"
             >
-              <Play className="w-3 h-3 fill-white" />
-              <span>{runningBatch ? 'Calculating...' : 'Recalculate Batch'}</span>
+              <RefreshCw className={`w-3.5 h-3.5 text-white ${runningBatch ? 'animate-spin' : ''}`} />
+              <span>{runningBatch ? 'Re-running Payroll...' : 'Re-Run Payroll Batch'}</span>
             </button>
           )}
         </div>

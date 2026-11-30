@@ -22,6 +22,7 @@ import {
   Upload,
   Trash2,
   Clock,
+  ShieldCheck,
   Image as ImageIcon
 } from 'lucide-react';
 import { Tenant } from '@/lib/types';
@@ -95,6 +96,14 @@ export default function TenantSettingsPage() {
   const [weeklyOffDays, setWeeklyOffDays] = useState<string[]>([]);
   const [sandwichLeavePolicy, setSandwichLeavePolicy] = useState(true);
 
+  // Keka Statutory & Comp-Off Policies
+  const [pfEnabled, setPfEnabled] = useState(false);
+  const [esiEnabled, setEsiEnabled] = useState(false);
+  const [ptEnabled, setPtEnabled] = useState(false);
+  const [tdsEnabled, setTdsEnabled] = useState(false);
+  const [ptState, setPtState] = useState('Madhya Pradesh');
+  const [compOffEnabled, setCompOffEnabled] = useState(true);
+
   const [savedMsg, setSavedMsg] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState(false);
@@ -126,6 +135,16 @@ export default function TenantSettingsPage() {
           setLogoUrl(t.logoUrl || '');
           setWeeklyOffDays(t.weeklyOffDays || []);
           setSandwichLeavePolicy(t.sandwichLeavePolicy !== undefined ? t.sandwichLeavePolicy : true);
+          if (t.statutoryConfig) {
+            setPfEnabled(Boolean(t.statutoryConfig.pfEnabled));
+            setEsiEnabled(Boolean(t.statutoryConfig.esiEnabled));
+            setPtEnabled(Boolean(t.statutoryConfig.ptEnabled));
+            setTdsEnabled(Boolean(t.statutoryConfig.tdsEnabled));
+            if (t.statutoryConfig.ptState) setPtState(t.statutoryConfig.ptState);
+          }
+          if (t.compOffPolicy) {
+            setCompOffEnabled(t.compOffPolicy.enabled !== undefined ? Boolean(t.compOffPolicy.enabled) : true);
+          }
         }
       } catch (e) {
         console.error('Failed to load tenant settings:', e);
@@ -176,7 +195,19 @@ export default function TenantSettingsPage() {
         primaryColor,
         logoUrl,
         weeklyOffDays,
-        sandwichLeavePolicy
+        sandwichLeavePolicy,
+        statutoryConfig: {
+          pfEnabled,
+          esiEnabled,
+          ptEnabled,
+          tdsEnabled,
+          ptState
+        },
+        compOffPolicy: {
+          enabled: compOffEnabled,
+          minHoursForFullDay: 7.0,
+          minHoursForHalfDay: 4.0
+        }
       };
 
       const res = await fetch(`/api/tenants/${tenantSlug}`, {
@@ -502,6 +533,134 @@ export default function TenantSettingsPage() {
                     <span
                       className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
                         sandwichLeavePolicy ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Keka-Grade Comp-Off & Holiday Work Policy Toggle */}
+                <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <span className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                      Compensatory Off (Comp-Off) on Holiday/Weekly-Off Work
+                    </span>
+                    <p className="text-[11px] text-slate-500 max-w-xl">
+                      When enabled, punches recorded on declared public holidays or scheduled weekly offs automatically credit an approved day toward payable attendance.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCompOffEnabled(!compOffEnabled)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                      compOffEnabled ? 'bg-emerald-600' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                        compOffEnabled ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Keka Statutory Compliance Configuration Card */}
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
+              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <h2 className="text-sm font-bold text-slate-900">Statutory Deductions &amp; Tax Compliance (Keka Engine)</h2>
+                </div>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-mono">
+                  Indian Payroll Compliance
+                </span>
+              </div>
+
+              <p className="text-xs text-slate-500">
+                Configure which statutory deductions are active for this company. Disabled components are automatically zeroed out on all payslips.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+                {/* PF Toggle */}
+                <div className="p-4 rounded-xl border border-slate-200 flex items-center justify-between gap-3 bg-slate-50/50">
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-bold text-slate-800 block">Provident Fund (EPF)</span>
+                    <span className="text-[11px] text-slate-500 block">12% on Basic Pay (Max ₹1,800/mo)</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPfEnabled(!pfEnabled)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                      pfEnabled ? 'bg-emerald-600' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                        pfEnabled ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* ESI Toggle */}
+                <div className="p-4 rounded-xl border border-slate-200 flex items-center justify-between gap-3 bg-slate-50/50">
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-bold text-slate-800 block">Employee State Insurance (ESI)</span>
+                    <span className="text-[11px] text-slate-500 block">0.75% for Gross &le; ₹21,000/mo</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEsiEnabled(!esiEnabled)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                      esiEnabled ? 'bg-emerald-600' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                        esiEnabled ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* PT Toggle */}
+                <div className="p-4 rounded-xl border border-slate-200 flex items-center justify-between gap-3 bg-slate-50/50">
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-bold text-slate-800 block">Professional Tax (PT)</span>
+                    <span className="text-[11px] text-slate-500 block">State statutory slab (₹150 - ₹208/mo)</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPtEnabled(!ptEnabled)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                      ptEnabled ? 'bg-emerald-600' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                        ptEnabled ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* TDS Toggle */}
+                <div className="p-4 rounded-xl border border-slate-200 flex items-center justify-between gap-3 bg-slate-50/50">
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-bold text-slate-800 block">Income Tax TDS (115BAC / Old)</span>
+                    <span className="text-[11px] text-slate-500 block">Auto-deducted for annual salary &gt; ₹7 LPA</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setTdsEnabled(!tdsEnabled)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                      tdsEnabled ? 'bg-emerald-600' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                        tdsEnabled ? 'translate-x-5' : 'translate-x-0'
                       }`}
                     />
                   </button>
