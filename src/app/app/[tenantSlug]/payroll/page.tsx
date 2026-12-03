@@ -992,6 +992,12 @@ function PayrollContent() {
                           {slip.lopDays && slip.lopDays > 0 ? (
                             <span className="block text-[10px] text-rose-600 font-sans">
                               LOP: {slip.lopDays}d
+                              {slip.unpaidLeaveDays && slip.unpaidLeaveDays > 0 ? ` (${slip.unpaidLeaveDays}d Unpaid Lv)` : ''}
+                            </span>
+                          ) : null}
+                          {slip.paidLeaveDays && slip.paidLeaveDays > 0 ? (
+                            <span className="block text-[10px] text-emerald-600 font-sans">
+                              Paid Lv: {slip.paidLeaveDays}d
                             </span>
                           ) : null}
                         </td>
@@ -1407,13 +1413,22 @@ function PayrollContent() {
                 <span className="font-mono font-bold text-rose-600">
                   {activeSlip.lopDays !== undefined ? activeSlip.lopDays : 0} Days
                 </span>
+                {((activeSlip.paidLeaveDays && activeSlip.paidLeaveDays > 0) ||
+                  (activeSlip.unpaidLeaveDays && activeSlip.unpaidLeaveDays > 0)) ? (
+                  <span className="block text-[10px] text-slate-500 font-medium mt-0.5">
+                    Paid Lv: {activeSlip.paidLeaveDays || 0}d · Unpaid Lv: {activeSlip.unpaidLeaveDays || 0}d
+                  </span>
+                ) : null}
               </div>
               <div>
-                <span className="text-slate-500 block text-[10px] uppercase font-bold">Work Schedule Policy</span>
+                <span className="text-slate-500 block text-[10px] uppercase font-bold">Work &amp; Leave Policy</span>
                 <span className="font-bold text-amber-700">
                   {tenant?.weeklyOffDays && tenant.weeklyOffDays.length > 0
                     ? `${7 - tenant.weeklyOffDays.length}d Work (${tenant.weeklyOffDays.map((d) => d.slice(0, 3)).join(', ')} Off)`
                     : '7 Days / Active Working'}
+                </span>
+                <span className="block text-[10px] text-slate-500 font-medium mt-0.5">
+                  Paid Leave Cap: {tenant?.monthlyPaidLeaveLimit ?? 1.5}d/mo (Rest Unpaid)
                 </span>
               </div>
             </div>

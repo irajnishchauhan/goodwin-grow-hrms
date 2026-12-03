@@ -633,7 +633,10 @@ export default function EmployeeSelfServiceDashboard() {
                   Leave Balances & Quota
                 </h2>
                 <p className="text-xs text-slate-500 font-medium">
-                  Available annual leaves for {tenant?.financialYear || 'January - December'}
+                  Available annual leaves for {tenant?.financialYear || 'January - December'} ·{' '}
+                  <span className="text-rose-600 font-semibold">
+                    Max {tenant?.monthlyPaidLeaveLimit ?? 1.5}d/mo Paid (Rest Unpaid)
+                  </span>
                 </p>
               </div>
 

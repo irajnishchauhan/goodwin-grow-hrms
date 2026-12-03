@@ -21,12 +21,16 @@ export async function GET(
     const [yearNum, monthNum] = targetMonth.split('-').map(Number);
     const totalCalendarDays = yearNum && monthNum ? new Date(yearNum, monthNum, 0).getDate() : 30;
 
-    const [supaSlips, supaAtt, supaEmps, supaLeaves, supaHolidays] = await Promise.all([
+    // Ensure memory store has the freshest tenant configuration (including monthlyPaidLeaveLimit = 1.5 default)
+    db.upsertTenant(tenant);
+
+    const [supaSlips, supaAtt, supaEmps, supaLeaves, supaHolidays, supaLeaveTypes] = await Promise.all([
       SupabaseStore.getSalarySlips(tenant.id),
       SupabaseStore.getAttendance(tenant.id),
       SupabaseStore.getEmployees(tenant.id),
       SupabaseStore.getLeaveApplications(tenant.id),
-      SupabaseStore.getHolidays(tenant.id)
+      SupabaseStore.getHolidays(tenant.id),
+      SupabaseStore.getLeaveTypes(tenant.id)
     ]);
 
     if (supaAtt !== null) {
@@ -34,6 +38,9 @@ export async function GET(
     }
     if (supaEmps && supaEmps.length > 0) {
       db.syncEmployees(supaEmps);
+    }
+    if (supaLeaveTypes && supaLeaveTypes.length > 0) {
+      db.syncLeaveTypes(supaLeaveTypes);
     }
     if (supaLeaves && supaLeaves.length > 0) {
       db.syncLeaveApplications(supaLeaves);
@@ -116,6 +123,8 @@ export async function GET(
             ...enrichedSlip,
             payableDays: freshSlip.payableDays,
             lopDays: freshSlip.lopDays,
+            paidLeaveDays: freshSlip.paidLeaveDays,
+            unpaidLeaveDays: freshSlip.unpaidLeaveDays,
             basicPay: freshSlip.basicPay,
             hra: freshSlip.hra,
             specialAllowance: freshSlip.specialAllowance,
@@ -189,7 +198,8 @@ export async function GET(
       slips,
       totalNetDisbursed: totalDisbursed,
       totalSlipsCount: slips.length,
-      missingBankKycCount
+      missingBankKycCount,
+      monthlyPaidLeaveLimit: tenant.monthlyPaidLeaveLimit ?? 1.5
     };
 
     return NextResponse.json(
@@ -218,18 +228,24 @@ export async function POST(
     db.invalidateCache(tenant.id);
     db.invalidateCache(tenantSlug);
 
-    const [supaEmps, supaAtt, supaLeaves, supaHolidays, supaSlips] = await Promise.all([
+    db.upsertTenant(tenant);
+
+    const [supaEmps, supaAtt, supaLeaves, supaHolidays, supaSlips, supaLeaveTypes] = await Promise.all([
       SupabaseStore.getEmployees(tenant.id),
       SupabaseStore.getAttendance(tenant.id),
       SupabaseStore.getLeaveApplications(tenant.id),
       SupabaseStore.getHolidays(tenant.id),
-      SupabaseStore.getSalarySlips(tenant.id)
+      SupabaseStore.getSalarySlips(tenant.id),
+      SupabaseStore.getLeaveTypes(tenant.id)
     ]);
     if (supaEmps && supaEmps.length > 0) {
       db.syncEmployees(supaEmps);
     }
     if (supaAtt !== null) {
       db.setAttendanceForTenant(tenant.id, supaAtt);
+    }
+    if (supaLeaveTypes && supaLeaveTypes.length > 0) {
+      db.syncLeaveTypes(supaLeaveTypes);
     }
     if (supaLeaves && supaLeaves.length > 0) {
       db.syncLeaveApplications(supaLeaves);

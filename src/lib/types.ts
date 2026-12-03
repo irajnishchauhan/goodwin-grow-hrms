@@ -74,6 +74,7 @@ export interface Tenant {
     minHoursForHalfDay?: number;
   };
   attendanceCutoffDay?: number; // e.g. 1 for calendar month or 26 for 26th-to-25th
+  monthlyPaidLeaveLimit?: number; // Max paid leave days per month (default 1.5; excess treated as unpaid LOP)
   createdAt: string;
   updatedAt: string;
 }
@@ -357,6 +358,8 @@ export interface SalarySlip {
   totalCalendarDays?: number;
   payableDays?: number;
   lopDays?: number;
+  paidLeaveDays?: number;
+  unpaidLeaveDays?: number;
   designationTitle?: string;
   bankName?: string;
   bankAccountNumber?: string;

@@ -265,6 +265,57 @@ export default function TenantLeavesPage() {
     return { quota, used, pending, available };
   };
 
+  // Monthly Paid Leave Limit (Default: 1.5 days/month paid, rest unpaid / LOP)
+  const monthlyPaidLeaveLimit =
+    tenant?.monthlyPaidLeaveLimit !== undefined && Number.isFinite(Number(tenant.monthlyPaidLeaveLimit))
+      ? Number(tenant.monthlyPaidLeaveLimit)
+      : 1.5;
+
+  const currentMonthKey = new Date().toISOString().slice(0, 7);
+
+  const getMonthlyLeaveSummary = (empId?: string, monthKey: string = currentMonthKey) => {
+    if (!empId) {
+      return { totalApproved: 0, totalPending: 0, paidUsed: 0, paidRemaining: monthlyPaidLeaveLimit, unpaidExcess: 0 };
+    }
+    const monthApps = applications.filter(
+      (a) =>
+        a.employeeId === empId &&
+        (a.startDate?.startsWith(monthKey) || a.endDate?.startsWith(monthKey))
+    );
+    const totalApproved = Number(
+      monthApps
+        .filter((a) => a.status === 'APPROVED')
+        .reduce((sum, a) => sum + (Number(a.totalDays) || 0), 0)
+        .toFixed(1)
+    );
+    const totalPending = Number(
+      monthApps
+        .filter((a) => a.status === 'PENDING')
+        .reduce((sum, a) => sum + (Number(a.totalDays) || 0), 0)
+        .toFixed(1)
+    );
+    const paidUsed = Number(Math.min(totalApproved, monthlyPaidLeaveLimit).toFixed(1));
+    const paidRemaining = Number(Math.max(0, monthlyPaidLeaveLimit - paidUsed).toFixed(1));
+    const unpaidExcess = Number(Math.max(0, totalApproved - monthlyPaidLeaveLimit).toFixed(1));
+    return { totalApproved, totalPending, paidUsed, paidRemaining, unpaidExcess };
+  };
+
+  const activeMonthlySummary = getMonthlyLeaveSummary(activeEmployeeForBalances?.id, currentMonthKey);
+
+  // Live preview for the Apply Leave modal
+  const applyingEmpId = isEmployeeOnly ? currentEmp?.id : employeeId;
+  const applyMonthKey = startDate ? startDate.slice(0, 7) : currentMonthKey;
+  const applyMonthSummary = getMonthlyLeaveSummary(applyingEmpId, applyMonthKey);
+  const requestedDaysNum = isHalfDay ? 0.5 : Number(totalDays) || 0;
+  const projectedTotalMonthLeaves = Number((applyMonthSummary.totalApproved + applyMonthSummary.totalPending + requestedDaysNum).toFixed(1));
+  const projectedPaidForRequest = Number(
+    Math.max(
+      0,
+      Math.min(requestedDaysNum, monthlyPaidLeaveLimit - (applyMonthSummary.totalApproved + applyMonthSummary.totalPending))
+    ).toFixed(1)
+  );
+  const projectedUnpaidForRequest = Number(Math.max(0, requestedDaysNum - projectedPaidForRequest).toFixed(1));
+
   return (
     <div className="space-y-6 max-w-6xl">
       {/* Header */}
@@ -320,6 +371,45 @@ export default function TenantLeavesPage() {
                   </option>
                 ))}
               </select>
+            </div>
+          )}
+        </div>
+
+        <div className="p-3.5 rounded-2xl bg-gradient-to-r from-emerald-50 via-white to-amber-50/70 border border-emerald-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
+            <div className="text-xs">
+              <div className="font-bold text-slate-900 flex items-center gap-2 flex-wrap">
+                <span>Monthly Paid Leave Policy: Max {monthlyPaidLeaveLimit} Days / Month Paid</span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                  Excess Treated as Unpaid (LOP)
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 mt-0.5">
+                Only <strong>{monthlyPaidLeaveLimit} day(s)</strong> of approved leave per calendar month are paid. Any additional leave days taken in the same month are automatically deducted as Loss of Pay (LOP) in payroll.
+              </p>
+            </div>
+          </div>
+          {activeEmployeeForBalances && (
+            <div className="flex items-center gap-3 text-[11px] shrink-0 bg-white px-3.5 py-2 rounded-xl border border-slate-200 shadow-2xs">
+              <div className="text-center">
+                <span className="text-[9px] uppercase font-bold text-slate-400 block">Paid ({currentMonthKey})</span>
+                <span className="font-mono font-extrabold text-emerald-700">
+                  {activeMonthlySummary.paidUsed} / {monthlyPaidLeaveLimit}d
+                </span>
+              </div>
+              <div className="h-6 w-px bg-slate-200" />
+              <div className="text-center">
+                <span className="text-[9px] uppercase font-bold text-slate-400 block">Paid Left</span>
+                <span className="font-mono font-extrabold text-slate-800">{activeMonthlySummary.paidRemaining}d</span>
+              </div>
+              <div className="h-6 w-px bg-slate-200" />
+              <div className="text-center">
+                <span className="text-[9px] uppercase font-bold text-slate-400 block">Unpaid (LOP)</span>
+                <span className={`font-mono font-extrabold ${activeMonthlySummary.unpaidExcess > 0 ? 'text-rose-600' : 'text-slate-400'}`}>
+                  {activeMonthlySummary.unpaidExcess}d
+                </span>
+              </div>
             </div>
           )}
         </div>
@@ -464,6 +554,10 @@ export default function TenantLeavesPage() {
                   <div className="flex items-center justify-between">
                     <span>Carry forward:</span>
                     <span className="font-semibold text-slate-700">Up to 5 days</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Monthly paid cap:</span>
+                    <span className="font-semibold text-rose-600">{monthlyPaidLeaveLimit}d/mo (rest unpaid)</span>
                   </div>
                 </div>
               </div>
@@ -618,7 +712,19 @@ export default function TenantLeavesPage() {
                           )}
                         </td>
                         <td className="px-6 py-4 font-bold text-emerald-700">
-                          {app.totalDays === 0.5 ? '0.5 Day (Half Day)' : `${app.totalDays} Day(s)`}
+                          <div>{app.totalDays === 0.5 ? '0.5 Day (Half Day)' : `${app.totalDays} Day(s)`}</div>
+                          {(() => {
+                            const mKey = app.startDate?.slice(0, 7) || currentMonthKey;
+                            const summary = getMonthlyLeaveSummary(app.employeeId, mKey);
+                            if (app.status === 'APPROVED' && summary.unpaidExcess > 0) {
+                              return (
+                                <span className="inline-block mt-1 text-[9px] font-bold px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                                  {mKey}: {summary.paidUsed}d Paid · {summary.unpaidExcess}d Unpaid
+                                </span>
+                              );
+                            }
+                            return null;
+                          })()}
                         </td>
                         <td className="px-6 py-4 text-slate-600 max-w-xs truncate italic">
                           &ldquo;{app.reason}&rdquo;
@@ -887,6 +993,29 @@ export default function TenantLeavesPage() {
                     onChange={(e) => setTotalDays(Number(e.target.value))}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
                   />
+                </div>
+              )}
+
+              {/* Monthly Paid vs Unpaid Leave Policy Live Preview */}
+              {requestedDaysNum > 0 && (
+                <div
+                  className={`p-3 rounded-xl border text-[11px] flex items-start gap-2 ${
+                    projectedUnpaidForRequest > 0
+                      ? 'bg-rose-50 border-rose-200 text-rose-800'
+                      : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  }`}
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-bold">
+                      {projectedUnpaidForRequest > 0
+                        ? `Unpaid Leave Notice (${applyMonthKey}): ${projectedPaidForRequest}d Paid · ${projectedUnpaidForRequest}d Unpaid (LOP)`
+                        : `Fully Paid Leave (${applyMonthKey}): Within ${monthlyPaidLeaveLimit}d/month paid cap`}
+                    </div>
+                    <div className="opacity-85 mt-0.5">
+                      Policy allows max <strong>{monthlyPaidLeaveLimit} paid leave day(s)</strong> per month (projected month total: {projectedTotalMonthLeaves}d). Excess days are automatically unpaid in payroll.
+                    </div>
+                  </div>
                 </div>
               )}
 

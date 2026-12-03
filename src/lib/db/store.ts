@@ -1987,6 +1987,17 @@ class HRMSDataStore {
     return newApp;
   }
 
+  public syncLeaveTypes(types: LeaveType[]): void {
+    for (const lt of types) {
+      const idx = this.leaveTypes.findIndex((t) => t.id === lt.id);
+      if (idx >= 0) {
+        this.leaveTypes[idx] = lt;
+      } else {
+        this.leaveTypes.push(lt);
+      }
+    }
+  }
+
   public syncLeaveApplications(apps: LeaveApplication[]): void {
     for (const app of apps) {
       const idx = this.leaveApplications.findIndex((a) => a.id === app.id);
@@ -2321,6 +2332,21 @@ class HRMSDataStore {
     const tenantLeaves = this.leaveApplications.filter(
       (l) => l.tenantId === tenantId && l.status === 'APPROVED' && (l.startDate.startsWith(month) || l.endDate.startsWith(month))
     );
+    const tenantLeaveTypes = this.leaveTypes.filter((lt) => lt.tenantId === tenantId);
+
+    // Company policy: Only 1.5 days leave per month is paid; rest is unpaid (LOP)
+    const monthlyPaidLeaveLimit =
+      tenant.monthlyPaidLeaveLimit !== undefined && Number.isFinite(Number(tenant.monthlyPaidLeaveLimit))
+        ? Math.max(0, Number(tenant.monthlyPaidLeaveLimit))
+        : 1.5;
+
+    const holidayDateSet = new Set(tenantHolidays.map((h) => h.date));
+    const dayNamesList = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+    const isDateWeeklyOff = (dStr: string): boolean => {
+      const [y, m, d] = dStr.split('-').map(Number);
+      if (!y || !m || !d) return false;
+      return weeklyOffDays.includes(dayNamesList[new Date(y, m - 1, d).getDay()]);
+    };
 
     for (const emp of employees) {
       if (emp.status === 'ARCHIVED' || emp.status === 'EXITED' || emp.status === 'TERMINATED') continue;
@@ -2330,15 +2356,20 @@ class HRMSDataStore {
       // Keka standard attendance accounting for 1st to End of Month:
       let presentFullDays = 0;
       let halfDays = 0;
-      let paidLeaveDays = 0;
+      let rawPaidEligibleLeaveDays = 0;
+      let explicitUnpaidLeaveDays = 0;
 
       const punchedDates = new Set<string>();
+      const workedHalfDayDates = new Set<string>();
+      const onLeaveAttendanceDates = new Set<string>();
 
       for (const a of empAttendance) {
         punchedDates.add(a.date);
         if (a.status === 'ON_LEAVE') {
-          paidLeaveDays += 1;
+          onLeaveAttendanceDates.add(a.date);
+          rawPaidEligibleLeaveDays += 1;
         } else if (a.status === 'HALF_DAY') {
+          workedHalfDayDates.add(a.date);
           halfDays += 1;
         } else if (a.status === 'PRESENT' || a.status === 'LATE_ENTRY') {
           const hours = a.workingHours || 0;
@@ -2349,37 +2380,78 @@ class HRMSDataStore {
           ) {
             presentFullDays += 1;
           } else if (hours >= 4.0) {
+            workedHalfDayDates.add(a.date);
             halfDays += 1;
           } else if (a.clockInTime && a.clockOutTime && a.clockInTime !== a.clockOutTime && hours > 0) {
             const fractional = Math.min(hours / 8.0, 1.0);
             if (fractional >= 0.75) presentFullDays += 1;
-            else if (fractional >= 0.35) halfDays += 1;
+            else if (fractional >= 0.35) {
+              workedHalfDayDates.add(a.date);
+              halfDays += 1;
+            }
           }
         }
       }
 
       // Check approved leaves not already covered by attendance records (UTC-safe date math)
+      const processedLeaveDates = new Set<string>();
       tenantLeaves
         .filter((l) => l.employeeId === emp.id)
         .forEach((l) => {
           const [sy, sm, sd] = l.startDate.split('-').map(Number);
           const [ey, em, ed] = l.endDate.split('-').map(Number);
           if (!sy || !sm || !sd || !ey || !em || !ed) return;
+
+          const matchedType = tenantLeaveTypes.find((lt) => lt.id === l.leaveTypeId);
+          const nameLower = (l.leaveTypeName || matchedType?.name || '').toLowerCase();
+          const isLeaveTypePaid =
+            (matchedType ? matchedType.isPaid !== false : true) &&
+            !nameLower.includes('unpaid') &&
+            !nameLower.includes('lop') &&
+            !nameLower.includes('lwp');
+
+          const isHalf = Boolean(l.isHalfDay) || Number(l.totalDays) === 0.5;
           let curMs = Date.UTC(sy, sm - 1, sd);
           const endMs = Date.UTC(ey, em - 1, ed);
           while (curMs <= endMs) {
             const dStr = new Date(curMs).toISOString().split('T')[0];
-            if (dStr.startsWith(month) && !punchedDates.has(dStr)) {
-              punchedDates.add(dStr);
-              if (l.isHalfDay || Number(l.totalDays) === 0.5) {
-                halfDays += 1;
-              } else {
-                paidLeaveDays += 1;
+            if (dStr.startsWith(month) && !processedLeaveDates.has(dStr)) {
+              // Do not consume leave quota on paid holidays or weekly offs unless sandwich leave policy is active
+              if (!tenant.sandwichLeavePolicy && (holidayDateSet.has(dStr) || isDateWeeklyOff(dStr))) {
+                curMs += 86400000;
+                continue;
+              }
+
+              if (isHalf) {
+                if (!onLeaveAttendanceDates.has(dStr)) {
+                  processedLeaveDates.add(dStr);
+                  if (!workedHalfDayDates.has(dStr) && !punchedDates.has(dStr)) {
+                    punchedDates.add(dStr);
+                  }
+                  if (isLeaveTypePaid) {
+                    rawPaidEligibleLeaveDays += 0.5;
+                  } else {
+                    explicitUnpaidLeaveDays += 0.5;
+                  }
+                }
+              } else if (!punchedDates.has(dStr)) {
+                processedLeaveDates.add(dStr);
+                punchedDates.add(dStr);
+                if (isLeaveTypePaid) {
+                  rawPaidEligibleLeaveDays += 1;
+                } else {
+                  explicitUnpaidLeaveDays += 1;
+                }
               }
             }
             curMs += 86400000;
           }
         });
+
+      // Enforce Monthly Paid Leave Cap (Default: 1.5 days/month paid, rest unpaid / LOP)
+      const paidLeaveDays = Number(Math.min(rawPaidEligibleLeaveDays, monthlyPaidLeaveLimit).toFixed(1));
+      const excessUnpaidLeaveDays = Math.max(0, Number((rawPaidEligibleLeaveDays - paidLeaveDays).toFixed(1)));
+      const unpaidLeaveDays = Number((explicitUnpaidLeaveDays + excessUnpaidLeaveDays).toFixed(1));
 
       // Count paid holidays (if falling on a date not already punched)
       let paidHolidayDays = 0;
@@ -2396,8 +2468,7 @@ class HRMSDataStore {
           const dStr = `${month}-${String(d).padStart(2, '0')}`;
           if (!punchedDates.has(dStr)) {
             const dateObj = new Date(year, monthNum - 1, d);
-            const dayNames = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
-            const currentDayName = dayNames[dateObj.getDay()];
+            const currentDayName = dayNamesList[dateObj.getDay()];
             if (weeklyOffDays.includes(currentDayName)) {
               // If tenant has sandwichLeavePolicy enabled:
               // Check if both day immediately before (d-1) and after (d+1) are unexcused absences or leaves
@@ -2421,15 +2492,15 @@ class HRMSDataStore {
         }
       }
 
-      // Total payable days calculated
+      // Total payable days calculated (paidLeaveDays is capped at monthlyPaidLeaveLimit = 1.5 days/mo)
       let payableDays = presentFullDays + (0.5 * halfDays) + paidLeaveDays + paidHolidayDays + paidWeeklyOffDays;
       payableDays = Math.min(totalCalendarDays, Number(payableDays.toFixed(1)));
 
-      // Loss of pay (LOP) days
-      const lopDays = Math.max(0, Number((totalCalendarDays - payableDays).toFixed(1)));
+      // Loss of pay (LOP) days (includes absences + any leave days beyond the 1.5 days/month paid cap)
+      let lopDays = Math.max(0, Number((totalCalendarDays - payableDays).toFixed(1)));
 
       // Strict "No entry = No pay" rule:
-      // If an employee has 0 valid logged shifts/leaves in the month, their earned pay must be 0
+      // If an employee has 0 valid logged shifts/paid leaves in the month, their earned pay must be 0
       const hasAnyActivity = (presentFullDays + halfDays + paidLeaveDays) > 0;
 
       let grossSalary = 0;
@@ -2505,6 +2576,7 @@ class HRMSDataStore {
         netPay = Math.max(0, grossSalary - totalDeductions);
       } else {
         payableDays = 0;
+        lopDays = totalCalendarDays;
       }
 
       const existingIdx = this.salarySlips.findIndex(
@@ -2555,6 +2627,8 @@ class HRMSDataStore {
         totalCalendarDays,
         payableDays,
         lopDays,
+        paidLeaveDays,
+        unpaidLeaveDays,
         bankName: emp.bankName || undefined,
         bankAccountNumber: emp.bankAccountNumber || undefined,
         ifscCode: emp.ifscCode || undefined,

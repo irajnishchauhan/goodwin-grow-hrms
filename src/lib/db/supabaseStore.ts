@@ -187,6 +187,11 @@ export class SupabaseStore {
         minHoursForHalfDay: 4.0
       },
       attendanceCutoffDay: Number((t.onboarding_checklist || []).find((s: any) => s.id === '__attendance_cutoff__')?.description) || 1,
+      monthlyPaidLeaveLimit: (() => {
+        const raw = (t.onboarding_checklist || []).find((s: any) => s.id === '__monthly_paid_leave_limit__')?.description;
+        const parsed = raw !== undefined && raw !== '' ? Number(raw) : NaN;
+        return Number.isFinite(parsed) && parsed >= 0 ? parsed : 1.5;
+      })(),
       createdAt: t.created_at,
       updatedAt: t.updated_at
     };
@@ -263,6 +268,11 @@ export class SupabaseStore {
         minHoursForHalfDay: 4.0
       },
       attendanceCutoffDay: Number((t.onboarding_checklist || []).find((s: any) => s.id === '__attendance_cutoff__')?.description) || 1,
+      monthlyPaidLeaveLimit: (() => {
+        const raw = (t.onboarding_checklist || []).find((s: any) => s.id === '__monthly_paid_leave_limit__')?.description;
+        const parsed = raw !== undefined && raw !== '' ? Number(raw) : NaN;
+        return Number.isFinite(parsed) && parsed >= 0 ? parsed : 1.5;
+      })(),
       createdAt: t.created_at,
       updatedAt: t.updated_at
     };
@@ -351,6 +361,15 @@ export class SupabaseStore {
         id: '__attendance_cutoff__',
         title: 'Attendance Cutoff Day',
         description: String(tenant.attendanceCutoffDay),
+        completed: true,
+        route: ''
+      });
+    }
+    if (tenant.monthlyPaidLeaveLimit !== undefined) {
+      checklistWithMeta.push({
+        id: '__monthly_paid_leave_limit__',
+        title: 'Monthly Paid Leave Limit',
+        description: String(tenant.monthlyPaidLeaveLimit),
         completed: true,
         route: ''
       });
@@ -1707,6 +1726,8 @@ export class SupabaseStore {
         totalCalendarDays: s.total_calendar_days !== undefined && s.total_calendar_days !== null ? Number(s.total_calendar_days) : meta.totalCalendarDays,
         payableDays: s.payable_days !== undefined && s.payable_days !== null ? Number(s.payable_days) : meta.payableDays,
         lopDays: s.lop_days !== undefined && s.lop_days !== null ? Number(s.lop_days) : meta.lopDays,
+        paidLeaveDays: meta.paidLeaveDays !== undefined ? Number(meta.paidLeaveDays) : undefined,
+        unpaidLeaveDays: meta.unpaidLeaveDays !== undefined ? Number(meta.unpaidLeaveDays) : undefined,
         bankName: s.bank_name || meta.bankName,
         bankAccountNumber: s.bank_account_number || meta.bankAccountNumber,
         ifscCode: s.ifsc_code || meta.ifscCode,
@@ -1786,6 +1807,8 @@ export class SupabaseStore {
         totalCalendarDays: slip.totalCalendarDays,
         payableDays: slip.payableDays,
         lopDays: slip.lopDays,
+        paidLeaveDays: slip.paidLeaveDays,
+        unpaidLeaveDays: slip.unpaidLeaveDays,
         designationTitle: slip.designationTitle,
         bankName: slip.bankName,
         bankAccountNumber: slip.bankAccountNumber,

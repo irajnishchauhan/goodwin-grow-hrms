@@ -249,10 +249,16 @@ export function downloadPayslipPDF(
       ? '7 Days / Week'
       : `${7 - weeklyOffs.length}d Work (${weeklyOffs.map((d) => d.slice(0, 3)).join(', ')} Off)`;
 
+  const paidLeaveLimit = tenant?.monthlyPaidLeaveLimit ?? 1.5;
+  const lopDisplay =
+    slip.unpaidLeaveDays && slip.unpaidLeaveDays > 0
+      ? `${lopDays} (${slip.unpaidLeaveDays}d Unpaid Lv)`
+      : lopDays;
+
   drawAttMetric('Calendar Days', totalDays, 0);
   drawAttMetric('Payable Days', payableDays, 1, true);
-  drawAttMetric('Loss of Pay (LOP)', lopDays, 2);
-  drawAttMetric('Work Schedule Policy', workPolicyLabel, 3);
+  drawAttMetric('Loss of Pay (LOP)', lopDisplay, 2);
+  drawAttMetric(`Policy (${paidLeaveLimit}d/mo Paid Lv)`, workPolicyLabel, 3);
 
   y += attStripHeight + 5;
 

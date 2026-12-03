@@ -103,6 +103,7 @@ export default function TenantSettingsPage() {
   const [tdsEnabled, setTdsEnabled] = useState(false);
   const [ptState, setPtState] = useState('Madhya Pradesh');
   const [compOffEnabled, setCompOffEnabled] = useState(true);
+  const [monthlyPaidLeaveLimit, setMonthlyPaidLeaveLimit] = useState<number>(1.5);
 
   const [savedMsg, setSavedMsg] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -145,6 +146,11 @@ export default function TenantSettingsPage() {
           if (t.compOffPolicy) {
             setCompOffEnabled(t.compOffPolicy.enabled !== undefined ? Boolean(t.compOffPolicy.enabled) : true);
           }
+          setMonthlyPaidLeaveLimit(
+            t.monthlyPaidLeaveLimit !== undefined && Number.isFinite(Number(t.monthlyPaidLeaveLimit))
+              ? Number(t.monthlyPaidLeaveLimit)
+              : 1.5
+          );
         }
       } catch (e) {
         console.error('Failed to load tenant settings:', e);
@@ -207,7 +213,8 @@ export default function TenantSettingsPage() {
           enabled: compOffEnabled,
           minHoursForFullDay: 7.0,
           minHoursForHalfDay: 4.0
-        }
+        },
+        monthlyPaidLeaveLimit: Math.max(0, Number(monthlyPaidLeaveLimit) || 0)
       };
 
       const res = await fetch(`/api/tenants/${tenantSlug}`, {
@@ -561,6 +568,33 @@ export default function TenantSettingsPage() {
                       }`}
                     />
                   </button>
+                </div>
+
+                {/* Monthly Paid Leave Cap (1.5 Days / Month Paid, Rest Unpaid) */}
+                <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <span className="font-bold text-slate-800 text-xs flex items-center gap-1.5">
+                      Monthly Paid Leave Limit (Days / Month)
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        Rest Unpaid (LOP)
+                      </span>
+                    </span>
+                    <p className="text-[11px] text-slate-500 max-w-xl">
+                      Maximum paid leave days allowed per employee per calendar month (default: <strong>1.5 days</strong>). Any leave beyond this monthly limit is automatically deducted as Unpaid Leave (LOP) during payroll calculation.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      max="31"
+                      value={monthlyPaidLeaveLimit}
+                      onChange={(e) => setMonthlyPaidLeaveLimit(Math.max(0, parseFloat(e.target.value) || 0))}
+                      className="w-24 px-3 py-2 rounded-xl border border-slate-300 bg-white font-mono font-bold text-xs text-slate-900 text-center focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                    />
+                    <span className="text-xs font-semibold text-slate-500">days / mo</span>
+                  </div>
                 </div>
               </div>
             </div>
