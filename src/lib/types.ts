@@ -428,3 +428,94 @@ export interface AuditLogEntry {
   timestamp: string;
   details?: Record<string, unknown>;
 }
+
+// Expense Claims & Reimbursements (Frappe / Keka Parity)
+export type ExpenseStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'REIMBURSED';
+export type ExpenseCategory = 'TRAVEL' | 'FUEL_FLEET' | 'MEALS' | 'LODGING' | 'SUPPLIES' | 'MEDICAL' | 'OTHER';
+
+export interface ExpenseClaim {
+  id: string;
+  tenantId: string;
+  employeeId: string;
+  employeeName: string;
+  employeeCode?: string;
+  title: string;
+  category: ExpenseCategory;
+  amount: number;
+  expenseDate: string;
+  receiptRef?: string;
+  description: string;
+  status: ExpenseStatus;
+  submittedAt: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewComment?: string;
+}
+
+// Company Asset Management (Horilla / Frappe Parity)
+export type AssetStatus = 'AVAILABLE' | 'ASSIGNED' | 'MAINTENANCE' | 'RETIRED';
+export type AssetCategory = 'LAPTOP' | 'MOBILE' | 'VEHICLE' | 'SIM_CARD' | 'ID_BADGE' | 'TOOLS' | 'OTHER';
+
+export interface CompanyAsset {
+  id: string;
+  tenantId: string;
+  assetCode: string;
+  name: string;
+  category: AssetCategory;
+  serialNumber?: string;
+  purchaseDate?: string;
+  purchaseCost?: number;
+  condition: 'NEW' | 'GOOD' | 'FAIR' | 'DAMAGED';
+  status: AssetStatus;
+  assignedEmployeeId?: string;
+  assignedEmployeeName?: string;
+  assignedDate?: string;
+  notes?: string;
+  updatedAt: string;
+}
+
+// Employee Lifecycle: Onboarding & Exit Checklists (Frappe / Horilla Parity)
+export interface LifecycleTaskItem {
+  id: string;
+  label: string;
+  category: string;
+  completed: boolean;
+  completedAt?: string;
+  completedBy?: string;
+}
+
+export interface EmployeeLifecycleRecord {
+  id: string;
+  tenantId: string;
+  employeeId: string;
+  employeeName: string;
+  employeeCode?: string;
+  departmentName?: string;
+  type: 'ONBOARDING' | 'EXIT';
+  status: 'IN_PROGRESS' | 'COMPLETED';
+  targetDate: string; // Joining date or Last working day
+  exitReason?: string;
+  noticePeriodDays?: number;
+  tasks: LifecycleTaskItem[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+// Performance Goals / KRA Appraisals (Frappe / Horilla / OrangeHRM Parity)
+export interface PerformanceGoal {
+  id: string;
+  tenantId: string;
+  employeeId: string;
+  employeeName: string;
+  departmentName?: string;
+  cycle: string; // e.g. '2026 Q4' or 'FY 2026-27'
+  title: string;
+  kpiTarget: string;
+  weightage: number; // %
+  progress: number; // 0 - 100
+  selfRating?: number; // 1 - 5
+  managerRating?: number; // 1 - 5
+  managerFeedback?: string;
+  status: 'IN_PROGRESS' | 'SUBMITTED' | 'REVIEWED';
+  updatedAt: string;
+}

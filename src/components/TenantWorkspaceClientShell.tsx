@@ -28,7 +28,11 @@ import {
   LogOut,
   LogIn,
   CheckSquare,
-  FileText
+  FileText,
+  Receipt,
+  Laptop,
+  ClipboardCheck,
+  Target
 } from 'lucide-react';
 import NotificationDropdown from '@/components/NotificationDropdown';
 import KekaTopClockWidget from '@/components/KekaTopClockWidget';
@@ -85,6 +89,14 @@ export default function TenantWorkspaceClientShell({
         ? 'Organization Tree'
         : pathname.includes('/recruitment')
         ? 'Recruitment & ATS'
+        : pathname.includes('/expenses')
+        ? 'Expense Claims'
+        : pathname.includes('/assets')
+        ? 'Company Assets'
+        : pathname.includes('/lifecycle')
+        ? 'Onboarding & Exit'
+        : pathname.includes('/performance')
+        ? 'Performance & Goals'
         : pathname.includes('/documents')
         ? 'Document Vault'
         : pathname.includes('/setup')
@@ -163,9 +175,27 @@ export default function TenantWorkspaceClientShell({
           allowedRoles: ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'COMPANY_ADMIN', 'SUPER_ADMIN']
         },
         {
+          label: 'Holidays',
+          href: `/app/${tenantSlug}/leaves?tab=holidays`,
+          icon: Sparkles,
+          allowedRoles: ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'COMPANY_ADMIN', 'SUPER_ADMIN']
+        },
+        {
+          label: 'Expense Claims',
+          href: `/app/${tenantSlug}/expenses`,
+          icon: Receipt,
+          allowedRoles: ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'COMPANY_ADMIN', 'SUPER_ADMIN']
+        },
+        {
           label: 'Salary Slips',
           href: `/app/${tenantSlug}/payroll`,
           icon: CreditCard,
+          allowedRoles: ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'COMPANY_ADMIN', 'SUPER_ADMIN']
+        },
+        {
+          label: 'My Goals (KRA)',
+          href: `/app/${tenantSlug}/performance`,
+          icon: Target,
           allowedRoles: ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'COMPANY_ADMIN', 'SUPER_ADMIN']
         },
         {
@@ -190,6 +220,18 @@ export default function TenantWorkspaceClientShell({
           href: `/app/${tenantSlug}/org-chart`,
           icon: GitFork,
           allowedRoles: ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'COMPANY_ADMIN', 'SUPER_ADMIN']
+        },
+        {
+          label: isEmployeeOnly ? 'My Assets' : 'Assets & Equipment',
+          href: `/app/${tenantSlug}/assets`,
+          icon: Laptop,
+          allowedRoles: ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'COMPANY_ADMIN', 'SUPER_ADMIN']
+        },
+        {
+          label: 'Onboarding & Exit',
+          href: `/app/${tenantSlug}/lifecycle`,
+          icon: ClipboardCheck,
+          allowedRoles: ['MANAGER', 'HR_ADMIN', 'COMPANY_ADMIN', 'SUPER_ADMIN']
         }
       ]
     },
@@ -270,6 +312,12 @@ export default function TenantWorkspaceClientShell({
           href: `/app/${tenantSlug}/recruitment`,
           icon: Briefcase,
           allowedRoles: ['HR_ADMIN', 'COMPANY_ADMIN', 'SUPER_ADMIN']
+        },
+        {
+          label: 'Performance & Appraisals',
+          href: `/app/${tenantSlug}/performance`,
+          icon: Target,
+          allowedRoles: ['MANAGER', 'HR_ADMIN', 'COMPANY_ADMIN', 'SUPER_ADMIN']
         }
       ]
     },

@@ -2506,5 +2506,111 @@ export class SupabaseStore {
       return false;
     }
   }
+
+  // --------------------------------------------------------------------------
+  // GENERIC ENTERPRISE MODULE PERSISTENCE (Expenses, Assets, Lifecycle, Goals)
+  // --------------------------------------------------------------------------
+  private static memoryResourceFallback = new Map<string, any[]>();
+
+  public static async getResourceItems<T extends { id: string }>(
+    tenantId: string,
+    resource: string
+  ): Promise<T[]> {
+    const cacheKey = `res_${resource}_${tenantId}`;
+    const cached = SupabaseStore.getCached<T[]>(cacheKey);
+    if (cached) return cached;
+
+    const supabase = getSupabaseAdmin();
+    if (!supabase) {
+      return (SupabaseStore.memoryResourceFallback.get(cacheKey) || []) as T[];
+    }
+
+    try {
+      const { data, error } = await supabase
+        .from('audit_logs')
+        .select('*')
+        .eq('tenant_id', tenantId)
+        .eq('resource', resource)
+        .order('created_at', { ascending: false })
+        .limit(500);
+
+      if (error || !data) {
+        return (SupabaseStore.memoryResourceFallback.get(cacheKey) || []) as T[];
+      }
+
+      const items = data
+        .map((row) => row.details as T)
+        .filter((item) => Boolean(item && item.id));
+
+      SupabaseStore.setCached(cacheKey, items, 20);
+      SupabaseStore.memoryResourceFallback.set(cacheKey, items);
+      return items;
+    } catch {
+      return (SupabaseStore.memoryResourceFallback.get(cacheKey) || []) as T[];
+    }
+  }
+
+  public static async saveResourceItem<T extends { id: string; tenantId: string }>(
+    resource: string,
+    item: T,
+    actorEmail: string = 'admin@goodwingrow.ai'
+  ): Promise<boolean> {
+    const cacheKey = `res_${resource}_${item.tenantId}`;
+    const existing = (SupabaseStore.memoryResourceFallback.get(cacheKey) || []) as T[];
+    const idx = existing.findIndex((x) => x.id === item.id);
+    const updated = idx >= 0
+      ? existing.map((x) => (x.id === item.id ? item : x))
+      : [item, ...existing];
+    SupabaseStore.memoryResourceFallback.set(cacheKey, updated);
+    SupabaseStore.invalidate(item.tenantId);
+
+    const supabase = getSupabaseAdmin();
+    if (!supabase) return true;
+
+    try {
+      const { error } = await supabase.from('audit_logs').upsert({
+        id: item.id,
+        tenant_id: item.tenantId,
+        actor_email: actorEmail,
+        actor_role: 'COMPANY_ADMIN',
+        action: `${resource.toUpperCase()}_UPSERT`,
+        resource,
+        resource_id: item.id,
+        details: item
+      });
+      return !error;
+    } catch {
+      return false;
+    }
+  }
+
+  public static async deleteResourceItem(
+    tenantId: string,
+    resource: string,
+    itemId: string
+  ): Promise<boolean> {
+    const cacheKey = `res_${resource}_${tenantId}`;
+    const existing = SupabaseStore.memoryResourceFallback.get(cacheKey) || [];
+    SupabaseStore.memoryResourceFallback.set(
+      cacheKey,
+      existing.filter((x: any) => x.id !== itemId)
+    );
+    SupabaseStore.invalidate(tenantId);
+
+    const supabase = getSupabaseAdmin();
+    if (!supabase) return true;
+
+    try {
+      const { error } = await supabase
+        .from('audit_logs')
+        .delete()
+        .eq('tenant_id', tenantId)
+        .eq('resource', resource)
+        .eq('id', itemId);
+      return !error;
+    } catch {
+      return false;
+    }
+  }
 }
 
