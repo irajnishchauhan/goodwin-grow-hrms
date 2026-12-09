@@ -372,7 +372,8 @@ export function buildDailyWorkforceRoster({
       const isManualAdminOverride = Boolean(
         punch.notes?.toLowerCase().includes('admin') ||
         punch.notes?.toLowerCase().includes('super admin') ||
-        punch.notes?.toLowerCase().includes('manual')
+        punch.notes?.toLowerCase().includes('manual') ||
+        punch.notes?.toLowerCase().includes('half day')
       );
 
       // Evaluate punch using shift rules

@@ -17,7 +17,8 @@ import {
   Plus,
   UserPlus
 } from 'lucide-react';
-import { Tenant, Employee, LeaveApplication, AttendanceRecord, SalarySlip, RegularizationRequest } from '@/lib/types';
+import { Tenant, Employee, LeaveApplication, AttendanceRecord, SalarySlip, RegularizationRequest, Holiday } from '@/lib/types';
+import HighlightedHolidaysCard from '@/components/HighlightedHolidaysCard';
 
 export default function TenantOverviewPage() {
   const router = useRouter();
@@ -36,6 +37,7 @@ export default function TenantOverviewPage() {
   const [leaves, setLeaves] = useState<LeaveApplication[]>([]);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [regularizations, setRegularizations] = useState<RegularizationRequest[]>([]);
+  const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [slips, setSlips] = useState<SalarySlip[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -69,6 +71,7 @@ export default function TenantOverviewPage() {
       if (attJson.success) {
         setAttendance(attJson.data.records || []);
         setRegularizations(attJson.data.regularizations || []);
+        setHolidays(attJson.data.holidays || []);
       }
 
       if (payJson.success) {
@@ -137,7 +140,7 @@ export default function TenantOverviewPage() {
   return (
     <RoleGuard
       tenantSlug={tenantSlug}
-      requiredRoles={['COMPANY_ADMIN', 'SUPER_ADMIN']}
+      requiredRoles={['COMPANY_ADMIN', 'SUPER_ADMIN', 'HR_ADMIN', 'MANAGER']}
       moduleName="Executive Overview Dashboard"
     >
       <div className="space-y-8 max-w-6xl">
@@ -384,6 +387,9 @@ export default function TenantOverviewPage() {
               </div>
             )}
           </div>
+
+          {/* Highlighted Holidays Card */}
+          <HighlightedHolidaysCard holidays={holidays} tenantSlug={tenantSlug} />
 
           {/* Company Employees Directory Preview */}
           <div className="p-6 rounded-2xl bg-white border border-slate-200 shadow-xs space-y-4">

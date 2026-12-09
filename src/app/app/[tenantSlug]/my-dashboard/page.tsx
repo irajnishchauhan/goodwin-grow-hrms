@@ -11,21 +11,16 @@ import {
   AlertCircle,
   CheckCircle2,
   Download,
-  Building2,
-  User,
   ShieldCheck,
-  ChevronRight,
   Send,
   Sparkles,
-  ArrowRight,
-  TrendingUp,
-  Award,
-  BellRing,
+  Users,
   X
 } from 'lucide-react';
 import { Employee, Shift, LeaveType, LeaveApplication, SalarySlip, Holiday, EmployeeDocument, Tenant } from '@/lib/types';
 import { useCurrentUser } from '@/lib/auth/useCurrentUser';
 import MonthlyAttendanceCalendar from '@/components/MonthlyAttendanceCalendar';
+import HighlightedHolidaysCard from '@/components/HighlightedHolidaysCard';
 import { downloadPayslipPDF } from '@/lib/pdf/generatePayslipPDF';
 import { downloadDocumentPDF } from '@/lib/pdf/generateDocumentPDF';
 
@@ -47,6 +42,11 @@ export default function EmployeeSelfServiceDashboard() {
   const [leaveApps, setLeaveApps] = useState<LeaveApplication[]>([]);
   const [payslips, setPayslips] = useState<SalarySlip[]>([]);
   const [documents, setDocuments] = useState<EmployeeDocument[]>([]);
+  const [teamStats, setTeamStats] = useState({
+    presentToday: 0,
+    pendingLeaves: 0,
+    pendingRegs: 0
+  });
   
   // Live ticking clock
   const [currentTime, setCurrentTime] = useState<Date | null>(null);
@@ -243,14 +243,28 @@ export default function EmployeeSelfServiceDashboard() {
         docRes.json().catch(() => ({}))
       ]);
 
-      // 1. Process attendance
+      // 1. Process attendance, holidays & team stats
       if (attJson.success) {
         if (attJson.data?.stats?.activeShift) {
           setActiveShift(attJson.data.stats.activeShift);
         }
+        if (Array.isArray(attJson.data?.holidays)) {
+          setHolidays(attJson.data.holidays);
+        }
         const records = attJson.data?.records || [];
         const roster = attJson.data?.roster || [];
         const monthRecs = attJson.data?.monthRecords || [];
+        const allRegs = attJson.data?.regularizations || [];
+        const presentCount = records.filter(
+          (r: any) => r.status === 'PRESENT' || r.status === 'LATE_ENTRY' || r.status === 'HALF_DAY'
+        ).length;
+        const pendingRegsCount = allRegs.filter((r: any) => r.status === 'PENDING').length;
+        setTeamStats((prev) => ({
+          ...prev,
+          presentToday: presentCount,
+          pendingRegs: pendingRegsCount
+        }));
+
         const todayRec =
           records.find((r: any) => r.employeeId === empId && r.date === localToday) ||
           roster.find((r: any) => r.employeeId === empId && r.date === localToday && (r.clockInTime || r.clockOutTime)) ||
@@ -277,9 +291,12 @@ export default function EmployeeSelfServiceDashboard() {
           setSelectedLeaveTypeId((prev) => prev || effectiveTypes[0].id);
         }
 
-        setLeaveApps(
-          (leavesJson.data?.applications || []).filter((a: LeaveApplication) => a.employeeId === empId)
-        );
+        const allApps: LeaveApplication[] = leavesJson.data?.applications || [];
+        setTeamStats((prev) => ({
+          ...prev,
+          pendingLeaves: allApps.filter((a) => a.status === 'PENDING').length
+        }));
+        setLeaveApps(allApps.filter((a: LeaveApplication) => a.employeeId === empId));
       }
 
       // 3. Process payslips
@@ -467,190 +484,384 @@ export default function EmployeeSelfServiceDashboard() {
     }
   };
 
+  const openLeaveModal = (halfDayMode: boolean) => {
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    setLeaveFeedback(null);
+    setIsHalfDay(halfDayMode);
+    setHalfDayPeriod('FIRST_HALF');
+    setLeaveStartDate(todayIso);
+    setLeaveEndDate(todayIso);
+    setLeaveReason('');
+    setLeaveModalOpen(true);
+  };
+
   if (loading || !currentEmp) {
     return (
       <div className="flex items-center justify-center min-h-[60vh] text-slate-500">
         <div className="flex items-center gap-3 bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
           <div className="w-5 h-5 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin"></div>
-          <span className="text-sm font-semibold text-slate-700">Loading Employee Self-Service Workspace...</span>
+          <span className="text-sm font-semibold text-slate-700">Loading Dashboard...</span>
         </div>
       </div>
     );
   }
 
+  // Monthly paid leave summary (1.5 days/month default, rest unpaid)
+  const nowDate = currentTime || new Date();
+  const todayIsoStr = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}-${String(nowDate.getDate()).padStart(2, '0')}`;
+  const currentMonthKey = todayIsoStr.slice(0, 7);
+  const monthlyPaidLimit = tenant?.monthlyPaidLeaveLimit ?? 1.5;
+  const approvedMonthLeaveDays = Number(
+    leaveApps
+      .filter(
+        (a) =>
+          a.status === 'APPROVED' &&
+          (a.startDate?.startsWith(currentMonthKey) || a.endDate?.startsWith(currentMonthKey))
+      )
+      .reduce((sum, a) => sum + (Number(a.totalDays) || 0), 0)
+      .toFixed(1)
+  );
+  const paidLeaveUsedMonth = Number(Math.min(approvedMonthLeaveDays, monthlyPaidLimit).toFixed(1));
+  const paidLeaveLeftMonth = Number(Math.max(0, monthlyPaidLimit - paidLeaveUsedMonth).toFixed(1));
+  const unpaidLeaveMonth = Number(Math.max(0, approvedMonthLeaveDays - monthlyPaidLimit).toFixed(1));
+
+  // Next highlighted upcoming holiday
+  const sortedHolidays = [...holidays].sort((a, b) => a.date.localeCompare(b.date));
+  const nextHoliday = sortedHolidays.find((h) => h.date >= todayIsoStr) || sortedHolidays[sortedHolidays.length - 1] || null;
+  const daysToNextHoliday = (() => {
+    if (!nextHoliday) return null;
+    const [y1, m1, d1] = todayIsoStr.split('-').map(Number);
+    const [y2, m2, d2] = nextHoliday.date.split('-').map(Number);
+    if (!y1 || !y2) return null;
+    return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+  })();
+
+  const greetingText =
+    nowDate.getHours() < 12 ? 'Good Morning' : nowDate.getHours() < 17 ? 'Good Afternoon' : 'Good Evening';
+
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-12 font-sans">
-      {/* Top Banner / Persona Bar (Executive Light Theme) */}
-      <div className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200/90 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-3.5">
-          <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 font-bold text-lg shadow-sm">
-            {(user?.name || currentEmp.firstName).split(' ').map((n) => n[0]).slice(0, 2).join('')}
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg sm:text-xl font-extrabold text-slate-900">
-                Welcome back, {currentEmp.firstName} {currentEmp.lastName}
-              </h1>
-              <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
-                Self-Service Portal
-              </span>
+      {/* Simple Unified Header + Quick Actions */}
+      <div className="p-5 rounded-2xl bg-white border border-slate-200/90 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 font-extrabold text-lg shadow-2xs">
+              {(user?.name || currentEmp.firstName).split(' ').map((n) => n[0]).slice(0, 2).join('')}
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              <span className="font-semibold text-slate-700">{currentEmp.designationTitle}</span> &bull; {currentEmp.departmentName} &bull;{' '}
-              <span className="font-mono text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded text-[11px] font-semibold">
-                {currentEmp.employeeCode}
-              </span>
-            </p>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-lg sm:text-xl font-extrabold text-slate-900">
+                  {greetingText}, {currentEmp.firstName}
+                </h1>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
+                  {currentEmp.employeeCode}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                <span className="font-semibold text-slate-700">{currentEmp.designationTitle}</span> &bull; {currentEmp.departmentName} &bull;{' '}
+                {nowDate.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' })}
+              </p>
+            </div>
           </div>
+
+          {!isEmployeeOnly && employees.length > 1 && (
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-slate-500 font-semibold">View as:</span>
+              <select
+                value={selectedEmpId}
+                onChange={(e) => handleSwitchEmployee(e.target.value)}
+                className="px-3 py-1.5 text-xs font-semibold rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 cursor-pointer"
+              >
+                {employees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.firstName} {emp.lastName} ({emp.employeeCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
-        {/* Switch persona widget for presentation (Admins & Managers) */}
-        {isEmployeeOnly ? (
-          <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 font-medium">
-            <ShieldCheck className="w-4 h-4 text-emerald-600" />
-            <span>Self-Service Verified</span>
-          </div>
-        ) : (
-          <div className="flex items-center gap-2.5">
-            <div className="text-right hidden sm:block">
-              <span className="block text-[10px] uppercase tracking-wider text-slate-500 font-bold">
-                Switch Employee View
-              </span>
-              <span className="text-xs text-slate-800 font-semibold">{tenant?.name || 'Goodwin Batteries'}</span>
-            </div>
-            <select
-              value={selectedEmpId}
-              onChange={(e) => handleSwitchEmployee(e.target.value)}
-              className="px-3 py-1.5 text-xs font-medium rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30 cursor-pointer shadow-sm transition-colors"
+        {/* Instant 1-Click Action Buttons for Everyone */}
+        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2.5">
+          {!isClockedIn ? (
+            <button
+              type="button"
+              disabled={punchLoading}
+              onClick={() => handlePunch('IN')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-all cursor-pointer disabled:opacity-50"
             >
-              {employees.map((emp) => (
-                <option key={emp.id} value={emp.id}>
-                  {emp.firstName} {emp.lastName} ({emp.employeeCode})
-                </option>
-              ))}
-            </select>
+              <CheckCircle2 className="w-4 h-4" />
+              <span>{punchLoading ? 'Clocking In...' : clockOutTime ? 'Clock In Again' : 'Clock In Now'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={punchLoading}
+              onClick={() => handlePunch('OUT')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-xs transition-all cursor-pointer disabled:opacity-50"
+            >
+              <Clock className="w-4 h-4" />
+              <span>{punchLoading ? 'Clocking Out...' : 'Clock Out Now'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => openLeaveModal(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs shadow-xs transition-all cursor-pointer"
+          >
+            <Clock className="w-4 h-4" />
+            <span>Apply Half Day (0.5d)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openLeaveModal(false)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-xs transition-all cursor-pointer"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>Apply Leave</span>
+          </button>
+
+          <Link
+            href={`/app/${tenantSlug}/attendance?tab=regularizations&action=request`}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 font-bold text-xs transition-all"
+          >
+            <Calendar className="w-3.5 h-3.5 text-slate-500" />
+            <span>Regularize Punch</span>
+          </Link>
+
+          <Link
+            href={`/app/${tenantSlug}/leaves?tab=holidays`}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 font-bold text-xs transition-all ml-auto"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-purple-600" />
+            <span>Holiday List ({holidays.length})</span>
+          </Link>
+        </div>
+
+        {punchMessage && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold text-center animate-fade-in">
+            {punchMessage}
           </div>
         )}
       </div>
 
-      {/* Main Grid: Punch Clock & Leave Balances */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Attendance Punch Clock Card */}
-        <div className="lg:col-span-1 p-6 rounded-2xl bg-white border border-slate-200/90 shadow-sm flex flex-col justify-between space-y-6">
-          <div>
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-                <Clock className="w-4 h-4 text-amber-600" />
-                <span>Daily Punch & Shift</span>
-              </span>
-              <span className="text-[11px] px-2.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 font-mono font-medium">
-                {activeShift?.name || currentEmp.shiftName || 'General Day Shift'}
-              </span>
-            </div>
-
-            <div className="mt-4 text-center py-5 bg-slate-50/80 rounded-xl border border-slate-200/80">
-              <div className="text-3xl font-black text-slate-900 tracking-tight font-mono">
-                {currentTime ? currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '--:--:--'}
-              </div>
-              <p className="text-xs text-slate-500 mt-1 font-medium">
-                {currentTime ? currentTime.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' }) : ''}
-              </p>
-
-              {/* Dynamic Punch Status Badge */}
-              <div className="mt-4 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold border">
-                {isClockedIn ? (
-                  <span className="inline-flex items-center gap-2 text-emerald-700 bg-emerald-50 border-emerald-200">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                    <span>Clocked In at {clockInTime || 'Just Now'}</span>
-                  </span>
-                ) : clockOutTime ? (
-                  <span className="inline-flex items-center gap-2 text-blue-700 bg-blue-50 border-blue-200">
-                    <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
-                    <span>Shift Complete (Punched Out at {clockOutTime})</span>
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-2 text-slate-600 bg-slate-100 border-slate-200">
-                    <span className="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
-                    <span>Not Clocked In Today</span>
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {punchMessage && (
-              <div className="mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium text-center animate-fade-in shadow-sm">
-                {punchMessage}
-              </div>
+      {/* 4 Simple At-a-Glance Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* Card 1: Today's Status */}
+        <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-xs space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <span>Today&apos;s Status</span>
+            <Clock className="w-4 h-4 text-emerald-600" />
+          </div>
+          <div className="text-lg font-extrabold text-slate-900">
+            {isClockedIn ? (
+              <span className="text-emerald-700">Clocked In</span>
+            ) : clockOutTime ? (
+              <span className="text-blue-700">Shift Done</span>
+            ) : (
+              <span className="text-slate-600">Not Punched In</span>
             )}
           </div>
-
-          <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                disabled={isClockedIn || punchLoading}
-                onClick={() => handlePunch('IN')}
-                className="py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-all shadow-sm disabled:opacity-40 disabled:hover:bg-emerald-600 flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{punchLoading && !isClockedIn ? 'Punching In...' : clockOutTime ? 'Punch In Again' : 'Punch In'}</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={!isClockedIn || punchLoading}
-                onClick={() => handlePunch('OUT')}
-                className="py-3 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs transition-all shadow-sm disabled:opacity-40 disabled:hover:bg-rose-600 flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
-              >
-                <Clock className="w-4 h-4" />
-                <span>{punchLoading && isClockedIn ? 'Punching Out...' : 'Punch Out'}</span>
-              </button>
-            </div>
-
-            <div className="text-[11px] text-slate-500 text-center font-medium">
-              Shift: {activeShift ? `${activeShift.formattedStart} – ${activeShift.formattedEnd} • Grace Period: ${activeShift.graceMinutes} min` : '10:00 AM – 07:00 PM • Grace Period: 15 min'} &bull; Biometric auto-synced
-            </div>
-
-            <div className="pt-2 text-center border-t border-slate-100">
-              <Link
-                href={`/app/${tenantSlug}/attendance?tab=regularizations&action=request`}
-                className="inline-flex items-center gap-1.5 text-xs text-emerald-600 hover:text-emerald-700 font-bold hover:underline"
-              >
-                <Clock className="w-3.5 h-3.5" />
-                <span>Missed punch? Request Regularization</span>
-              </Link>
-            </div>
+          <div className="text-[11px] text-slate-500 font-medium font-mono">
+            {clockInTime ? `In: ${clockInTime}${clockOutTime ? ` · Out: ${clockOutTime}` : ''}` : activeShift ? `${activeShift.formattedStart} – ${activeShift.formattedEnd}` : '10:00 AM – 07:00 PM'}
           </div>
         </div>
 
-        {/* Leave Balances Ledger */}
-        <div className="lg:col-span-2 p-6 rounded-2xl bg-white border border-slate-200/90 shadow-sm flex flex-col justify-between space-y-6">
+        {/* Card 2: Monthly Paid Leave Cap */}
+        <Link
+          href={`/app/${tenantSlug}/leaves`}
+          className="p-4 rounded-2xl bg-white border border-slate-200/90 hover:border-emerald-300 shadow-xs space-y-1.5 transition-all"
+        >
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <span>Paid Leave ({currentMonthKey})</span>
+            <Calendar className="w-4 h-4 text-amber-600" />
+          </div>
+          <div className="text-lg font-extrabold text-slate-900 font-mono">
+            {paidLeaveLeftMonth}d <span className="text-xs font-semibold text-slate-500">left of {monthlyPaidLimit}d</span>
+          </div>
+          <div className="text-[11px] font-medium flex items-center gap-2">
+            <span className="text-emerald-700">Used: {paidLeaveUsedMonth}d</span>
+            {unpaidLeaveMonth > 0 ? (
+              <span className="text-rose-600 font-bold">· Unpaid: {unpaidLeaveMonth}d</span>
+            ) : (
+              <span className="text-slate-400">· Excess = Unpaid</span>
+            )}
+          </div>
+        </Link>
+
+        {/* Card 3: Highlighted Next Holiday */}
+        <Link
+          href={`/app/${tenantSlug}/leaves?tab=holidays`}
+          className="p-4 rounded-2xl bg-gradient-to-br from-purple-600 via-fuchsia-600 to-indigo-600 text-white shadow-sm hover:shadow-md space-y-1.5 transition-all"
+        >
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-purple-100">
+            <span>Next Holiday</span>
+            <Sparkles className="w-4 h-4 text-yellow-200" />
+          </div>
+          <div className="text-base font-extrabold truncate" title={nextHoliday?.name || 'No upcoming holiday'}>
+            {nextHoliday ? nextHoliday.name : 'No Upcoming Holiday'}
+          </div>
+          <div className="text-[11px] text-purple-100 font-semibold flex items-center justify-between">
+            <span className="font-mono">{nextHoliday?.date || '—'}</span>
+            {daysToNextHoliday !== null && daysToNextHoliday >= 0 && (
+              <span className="px-2 py-0.5 rounded-full bg-white/20 text-white text-[10px] font-extrabold">
+                {daysToNextHoliday === 0 ? 'Today!' : daysToNextHoliday === 1 ? 'Tomorrow' : `In ${daysToNextHoliday}d`}
+              </span>
+            )}
+          </div>
+        </Link>
+
+        {/* Card 4: Latest Salary Slip */}
+        <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-xs space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <span>Latest Salary</span>
+            <CreditCard className="w-4 h-4 text-indigo-600" />
+          </div>
+          <div className="text-lg font-extrabold text-emerald-700 font-mono">
+            {payslips.length > 0 ? `₹${payslips[0].netPay.toLocaleString()}` : '—'}
+          </div>
+          <div className="flex items-center justify-between text-[11px] text-slate-500 font-medium">
+            <span>{payslips.length > 0 ? `${payslips[0].month} · ${payslips[0].paymentStatus}` : 'No slip yet'}</span>
+            {payslips.length > 0 && (
+              <button
+                type="button"
+                onClick={() => downloadPayslipPDF(payslips[0], tenant, currentEmp)}
+                className="text-emerald-700 hover:underline font-bold cursor-pointer"
+              >
+                PDF &darr;
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Team Quick Summary Strip (Visible to Admin / HR / Manager only) */}
+      {!isEmployeeOnly && (
+        <div className="p-3.5 rounded-2xl bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 font-bold">
+            <Users className="w-4 h-4 text-emerald-400" />
+            <span>Team Today:</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 sm:gap-5">
+            <Link href={`/app/${tenantSlug}/employees`} className="hover:text-emerald-300 transition-colors">
+              Staff: <strong className="font-mono text-white">{employees.length}</strong>
+            </Link>
+            <Link href={`/app/${tenantSlug}/attendance`} className="hover:text-emerald-300 transition-colors">
+              Present: <strong className="font-mono text-emerald-400">{teamStats.presentToday}</strong>
+            </Link>
+            <Link href={`/app/${tenantSlug}/leaves`} className="hover:text-amber-300 transition-colors">
+              Pending Leaves: <strong className="font-mono text-amber-400">{teamStats.pendingLeaves}</strong>
+            </Link>
+            <Link href={`/app/${tenantSlug}/attendance?tab=regularizations`} className="hover:text-purple-300 transition-colors">
+              Pending Regularizations: <strong className="font-mono text-purple-300">{teamStats.pendingRegs}</strong>
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Main Grid: Highlighted Holidays + Leave Balances & Requests */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Left: Highlighted Holidays + Live Clock */}
+        <div className="lg:col-span-1 space-y-6">
+          <HighlightedHolidaysCard holidays={holidays} tenantSlug={tenantSlug} compact={false} />
+
+          {/* Compact Payslip & Documents Card */}
+          <div className="p-5 rounded-2xl bg-white border border-slate-200/90 shadow-xs space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
+                <CreditCard className="w-4 h-4 text-emerald-600" />
+                <span>Salary &amp; Documents</span>
+              </h3>
+              {payslips.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setViewingSlip(payslips[0])}
+                  className="text-[11px] font-bold text-emerald-700 hover:underline cursor-pointer"
+                >
+                  View Slip
+                </button>
+              )}
+            </div>
+
+            {payslips.length > 0 ? (
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
+                <div>
+                  <div className="font-bold text-slate-900">{payslips[0].month} Payslip</div>
+                  <div className="text-[11px] text-slate-500 font-mono">
+                    Payable: {payslips[0].payableDays ?? payslips[0].totalCalendarDays ?? 30}d · LOP: {payslips[0].lopDays ?? 0}d
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => downloadPayslipPDF(payslips[0], tenant, currentEmp)}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Download className="w-3 h-3" /> PDF
+                </button>
+              </div>
+            ) : (
+              <div className="text-xs text-slate-500 py-2">No salary slip generated yet.</div>
+            )}
+
+            {documents.length > 0 && (
+              <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                {documents.slice(0, 3).map((doc) => (
+                  <div key={doc.id} className="flex items-center justify-between text-xs py-1">
+                    <span className="font-medium text-slate-700 truncate pr-2">{doc.title}</span>
+                    <button
+                      type="button"
+                      onClick={() => downloadDocumentPDF(doc, tenant)}
+                      className="text-slate-500 hover:text-emerald-700 cursor-pointer"
+                      title="Download document"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Leave Balances & Recent Requests */}
+        <div className="lg:col-span-2 p-6 rounded-2xl bg-white border border-slate-200/90 shadow-xs flex flex-col justify-between space-y-6">
           <div>
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <div>
                 <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
                   <Calendar className="w-4 h-4 text-emerald-600" />
-                  Leave Balances & Quota
+                  Leave Balances &amp; Half-Day Requests
                 </h2>
                 <p className="text-xs text-slate-500 font-medium">
                   Available annual leaves for {tenant?.financialYear || 'January - December'} ·{' '}
                   <span className="text-rose-600 font-semibold">
-                    Max {tenant?.monthlyPaidLeaveLimit ?? 1.5}d/mo Paid (Rest Unpaid)
+                    Max {monthlyPaidLimit}d/mo Paid (Rest Unpaid)
                   </span>
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setLeaveFeedback(null);
-                  setLeaveModalOpen(true);
-                }}
-                className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
-              >
-                <Send className="w-3.5 h-3.5" />
-                <span>Apply for Leave</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openLeaveModal(true)}
+                  className="px-3 py-2 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 font-bold text-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Half Day (0.5d)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openLeaveModal(false)}
+                  className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Apply Leave</span>
+                </button>
+              </div>
             </div>
 
             {/* Dynamic Leave Types Balances (Available, Used, Pending) */}
@@ -761,157 +972,6 @@ export default function EmployeeSelfServiceDashboard() {
               </div>
             )}
           </div>
-        </div>
-      </div>
-
-      {/* Row 2: Recent Salary Slip, Announcements & Documents */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* Latest Payslip Summary */}
-        <div className="p-5 rounded-2xl bg-white border border-slate-200/90 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-              <CreditCard className="w-4 h-4 text-emerald-600" />
-              <span>Latest Salary Slip</span>
-            </h3>
-            {payslips.length > 0 && payslips[0].netPay > 0 && payslips[0].paymentStatus === 'PAID' ? (
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
-                DISBURSED
-              </span>
-            ) : (
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 font-bold">
-                {payslips.length > 0 && payslips[0].netPay > 0 ? payslips[0].paymentStatus : 'UNPAID (0 ENTRIES)'}
-              </span>
-            )}
-          </div>
-
-          {payslips.length > 0 ? (
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="text-xs text-slate-500 font-medium">Month:</span>
-                  <div className="font-bold text-slate-900 text-sm">{payslips[0].month}</div>
-                </div>
-                <div className="text-right">
-                  <span className="text-xs text-slate-500 font-medium">Net Take-Home:</span>
-                  <div className={`font-black text-base font-mono ${payslips[0].netPay > 0 ? 'text-emerald-700' : 'text-slate-600'}`}>
-                    ₹{payslips[0].netPay.toLocaleString()}
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-slate-200 grid grid-cols-2 text-[11px] text-slate-600 font-medium">
-                <div>Gross: ₹{payslips[0].grossSalary.toLocaleString()}</div>
-                <div className="text-right">Deductions: ₹{payslips[0].totalDeductions.toLocaleString()}</div>
-              </div>
-
-              <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-[10px] text-slate-600 flex items-center justify-between font-mono">
-                <span>Payable: <strong className="text-emerald-700">{payslips[0].payableDays !== undefined ? payslips[0].payableDays : (payslips[0].totalCalendarDays || 31)}d</strong></span>
-                <span>LOP: <strong className="text-rose-600">{payslips[0].lopDays !== undefined ? payslips[0].lopDays : 0}d</strong></span>
-                <span>Cycle: <strong>1 to End of Month</strong></span>
-              </div>
-
-              {payslips[0].netPay === 0 && (
-                <div className="p-2.5 rounded-lg bg-amber-50/90 border border-amber-200/80 text-[11px] text-amber-800 font-medium flex items-center gap-1.5">
-                  <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                  <span>No attendance log shifts recorded for this cycle (No entry = No pay).</span>
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setViewingSlip(payslips[0])}
-                  className="py-2 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-bold flex items-center justify-center gap-1.5 border border-slate-200 transition-colors cursor-pointer"
-                >
-                  <FileText className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>View Details</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => downloadPayslipPDF(payslips[0], tenant, currentEmp)}
-                  className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-xs"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download PDF</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-xs text-slate-500 font-medium">
-              No salary slips generated for current cycle.
-            </div>
-          )}
-        </div>
-
-        {/* Company Announcements & Safety Bulletin */}
-        <div className="p-5 rounded-2xl bg-white border border-slate-200/90 shadow-sm space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-              <BellRing className="w-4 h-4 text-amber-600" />
-              <span>Goodwin Fleet Bulletin</span>
-            </h3>
-            <span className="text-[10px] text-slate-500 font-semibold">Live Updates</span>
-          </div>
-
-          <div className="space-y-2.5">
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-amber-700 mb-0.5">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>Fleet Safety SOP v4.2 Mandatory Review</span>
-              </div>
-              <p className="text-[11px] text-slate-600 font-medium">
-                All production, testing and field delivery personnel must verify battery discharge limits.
-              </p>
-            </div>
-
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700 mb-0.5">
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span>Diwali Festival Advance Disbursed</span>
-              </div>
-              <p className="text-[11px] text-slate-600 font-medium">
-                Festival advance credited along with biometric attendance regularization.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Document Vault & Compliance */}
-        <div className="p-5 rounded-2xl bg-white border border-slate-200/90 shadow-sm space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-1.5">
-              <FileText className="w-4 h-4 text-blue-600" />
-              <span>My Compliance Vault</span>
-            </h3>
-            <span className="text-[10px] text-slate-500 font-semibold">{documents.length} Files</span>
-          </div>
-
-          {documents.length > 0 ? (
-            <div className="space-y-2">
-              {documents.map((doc) => (
-                <div
-                  key={doc.id}
-                  className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between text-xs"
-                >
-                  <div className="min-w-0 pr-2">
-                    <div className="font-semibold text-slate-900 truncate">{doc.title}</div>
-                    <div className="text-[10px] text-slate-500 font-medium">{doc.fileName} &bull; {doc.fileSize}</div>
-                  </div>
-                  <button
-                    onClick={() => downloadDocumentPDF(doc, tenant)}
-                    className="p-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 hover:text-slate-900 transition-colors cursor-pointer"
-                    title="Download Verified Document"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center text-xs text-slate-500 font-medium">
-              No compliance files uploaded yet.
-            </div>
-          )}
         </div>
       </div>
 

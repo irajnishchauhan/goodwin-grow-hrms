@@ -247,6 +247,12 @@ export default function MonthlyAttendanceCalendar({
     }
   }
 
+  // Holidays falling in the currently viewed month (sorted chronologically)
+  const monthPrefix = `${yearStr}-${monthStr}-`;
+  const monthHolidays = holidays
+    .filter((h) => h.date && h.date.startsWith(monthPrefix))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
   const monthNames = [
     'January', 'February', 'March', 'April', 'May', 'June',
     'July', 'August', 'September', 'October', 'November', 'December'
@@ -365,6 +371,46 @@ export default function MonthlyAttendanceCalendar({
         </div>
       </div>
 
+      {/* Highlighted Holidays Banner for Viewed Month */}
+      {monthHolidays.length > 0 && (
+        <div className="p-4 rounded-2xl bg-gradient-to-r from-purple-600 via-fuchsia-600 to-indigo-600 text-white shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-xs border border-white/30 flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5 text-yellow-200" />
+            </div>
+            <div>
+              <div className="text-xs font-extrabold uppercase tracking-wider text-purple-100 flex items-center gap-1.5">
+                <span>Public Holidays in {currentMonthDisplayName}</span>
+                <span className="px-2 py-0.5 rounded-full bg-white/20 text-white text-[10px]">
+                  {monthHolidays.length} {monthHolidays.length === 1 ? 'Holiday' : 'Holidays'}
+                </span>
+              </div>
+              <p className="text-[11px] text-purple-100/90 mt-0.5">
+                Highlighted in purple on the calendar below — paid days off for all employees.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            {monthHolidays.map((h) => {
+              const dayNum = Number(h.date.split('-')[2]);
+              return (
+                <button
+                  key={h.id}
+                  type="button"
+                  onClick={() => setSelectedDayDetails(h.date)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white text-purple-900 font-bold text-xs shadow-xs hover:bg-purple-50 transition-all cursor-pointer"
+                >
+                  <span className="px-1.5 py-0.5 rounded-md bg-purple-600 text-white font-mono text-[10px]">
+                    {String(dayNum).padStart(2, '0')} {monthNames[month - 1].slice(0, 3)}
+                  </span>
+                  <span>{h.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Calendar Grid */}
       <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-xs">
         {/* Days of Week Header */}
@@ -452,24 +498,35 @@ export default function MonthlyAttendanceCalendar({
               badgeClass = 'bg-slate-50 text-slate-400 border-slate-200';
             }
 
+            const isHalfDayCell =
+              (punch && punch.status === 'HALF_DAY') || Boolean(leave?.isHalfDay);
+
             return (
               <div
                 key={dayStr}
                 onClick={() => setSelectedDayDetails(dayStr)}
                 className={`min-h-32 p-2 sm:p-2.5 flex flex-col justify-between transition-colors relative cursor-pointer ${
-                  isToday
+                  isToday && isHoliday
+                    ? 'bg-gradient-to-br from-purple-100 via-fuchsia-50 to-emerald-50 ring-2 ring-emerald-500 z-10'
+                    : isToday
                     ? 'bg-emerald-50/40 ring-2 ring-emerald-500/60 z-10'
+                    : isHoliday
+                    ? 'bg-gradient-to-br from-purple-100/95 via-fuchsia-50/90 to-indigo-50/90 ring-2 ring-inset ring-purple-300 hover:from-purple-100 hover:to-indigo-100/90'
+                    : isHalfDayCell
+                    ? 'bg-violet-50/50 hover:bg-violet-50/80 ring-1 ring-inset ring-violet-200/70'
                     : isWeeklyOff
                     ? 'bg-slate-50/60'
                     : 'bg-white hover:bg-slate-50/80'
                 }`}
               >
                 {/* Day Header */}
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-1">
                   <span
-                    className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-black font-mono ${
+                    className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-xs font-black font-mono shrink-0 ${
                       isToday
                         ? 'bg-emerald-600 text-white shadow-xs'
+                        : isHoliday
+                        ? 'bg-purple-600 text-white shadow-xs ring-2 ring-purple-200'
                         : isWeeklyOff
                         ? 'text-slate-400'
                         : 'text-slate-800'
@@ -478,17 +535,15 @@ export default function MonthlyAttendanceCalendar({
                     {dayNum}
                   </span>
 
-                  {isHoliday && (
+                  {isHoliday ? (
                     <span
                       title={isHoliday.name}
-                      className="inline-flex items-center gap-0.5 text-[9px] font-extrabold text-purple-700 bg-purple-100 px-1.5 py-0.5 rounded-md truncate max-w-[85px]"
+                      className="inline-flex items-center gap-1 text-[9px] font-extrabold text-white bg-gradient-to-r from-purple-600 to-fuchsia-600 px-2 py-0.5 rounded-full shadow-2xs truncate max-w-[95px]"
                     >
-                      <Sparkles className="w-2.5 h-2.5 shrink-0" />
-                      <span className="truncate">{isHoliday.name}</span>
+                      <Sparkles className="w-2.5 h-2.5 shrink-0 text-yellow-200" />
+                      <span className="truncate">HOLIDAY</span>
                     </span>
-                  )}
-
-                  {!isHoliday && (
+                  ) : (
                     <span
                       className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${badgeClass}`}
                     >
@@ -499,6 +554,16 @@ export default function MonthlyAttendanceCalendar({
 
                 {/* Day Content: Punch Times & Hours */}
                 <div className="my-1.5 space-y-1 text-[11px]">
+                  {isHoliday && (
+                    <div className="px-2 py-1 rounded-lg bg-white/85 border border-purple-200/90 text-[10px] text-purple-900 font-extrabold leading-tight shadow-2xs">
+                      <div className="truncate" title={isHoliday.name}>
+                        {isHoliday.name}
+                      </div>
+                      <div className="text-[9px] font-semibold text-purple-600 mt-0.5">
+                        {isHoliday.isOptional ? 'Optional Holiday' : 'Paid Public Holiday'}
+                      </div>
+                    </div>
+                  )}
                   {punch && punch.clockInTime ? (
                     <div className="space-y-0.5">
                       <div className="flex items-center justify-between font-mono text-slate-700 text-[10px]">
@@ -519,14 +584,17 @@ export default function MonthlyAttendanceCalendar({
                       )}
                     </div>
                   ) : leave ? (
-                    <div className="text-[10px] text-blue-700 font-semibold italic truncate">
-                      {leave.leaveTypeName}
+                    <div className="space-y-0.5">
+                      <div className="text-[10px] text-blue-700 font-semibold italic truncate">
+                        {leave.leaveTypeName}
+                      </div>
+                      {leave.isHalfDay && (
+                        <span className="inline-block text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-800">
+                          {leave.halfDayPeriod === 'FIRST_HALF' ? '1st Half (0.5d)' : '2nd Half (0.5d)'}
+                        </span>
+                      )}
                     </div>
-                  ) : isHoliday ? (
-                    <div className="text-[10px] text-purple-700 font-medium truncate">
-                      {isHoliday.name}
-                    </div>
-                  ) : isWeeklyOff ? (
+                  ) : isHoliday ? null : isWeeklyOff ? (
                     <div className="text-[10px] text-slate-400 font-medium">Weekly Off</div>
                   ) : isNotPunchedIn ? (
                     <div className="text-[10px] text-amber-700 font-medium flex items-center gap-1">

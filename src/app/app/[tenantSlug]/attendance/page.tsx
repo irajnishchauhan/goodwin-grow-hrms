@@ -42,7 +42,8 @@ import {
   Employee,
   Tenant,
   RegularizationRequest,
-  Shift
+  Shift,
+  Holiday
 } from '@/lib/types';
 import { formatTimeTo12Hour, getLateCutoffDisplay } from '@/lib/attendanceCalculator';
 import { useCurrentUser } from '@/lib/auth/useCurrentUser';
@@ -73,6 +74,7 @@ function AttendanceContent() {
   const [regularizations, setRegularizations] = useState<RegularizationRequest[]>([]);
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [tenant, setTenant] = useState<Tenant | null>(null);
+  const [holidays, setHolidays] = useState<Holiday[]>([]);
   const [stats, setStats] = useState<{
     totalEmployees: number;
     presentCount: number;
@@ -187,6 +189,8 @@ function AttendanceContent() {
   const [selectedRecordIds, setSelectedRecordIds] = useState<string[]>([]);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState(false);
+  const [markingHalfDayId, setMarkingHalfDayId] = useState<string | null>(null);
+  const [bulkMarkingHalfDay, setBulkMarkingHalfDay] = useState(false);
 
   // Track locally deleted attendance entries for date (empId::date)
   const [deletedRosterKeys, setDeletedRosterKeys] = useState<string[]>(() => {
@@ -331,6 +335,9 @@ function AttendanceContent() {
         }
         if (json.data.stats) {
           setStats(json.data.stats);
+        }
+        if (Array.isArray(json.data.holidays)) {
+          setHolidays(json.data.holidays);
         }
         if (json.data.lockedAttendanceMonths) {
           setTenant((prev) =>
@@ -897,6 +904,83 @@ function AttendanceContent() {
       setStatusMsg('Failed to communicate with server');
     } finally {
       setDeleteSubmitting(false);
+    }
+  };
+
+  // 1-Click Mark Single Employee as Half Day (0.5d)
+  const handleMarkHalfDay = async (r: AttendanceRecord) => {
+    if (!canManageAttendance || isCycleLocked) return;
+    setMarkingHalfDayId(r.id);
+    setStatusMsg(null);
+    try {
+      const res = await fetch(`/api/tenants/${tenantSlug}/attendance`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recordId: r.id,
+          employeeId: r.employeeId,
+          employeeName: r.employeeName,
+          date: r.date || selectedDate,
+          clockInTime: r.clockInTime || '10:00 AM',
+          clockOutTime: r.clockOutTime || '02:30 PM',
+          workingHours: 4.5,
+          status: 'HALF_DAY',
+          notes: 'Marked Half Day (0.5d) by Admin',
+          shiftName: r.shiftName || activeShift.name
+        })
+      });
+      const json = await res.json();
+      if (json.success) {
+        setStatusMsg(`${r.employeeName || 'Employee'} marked as Half Day (0.5d) for ${r.date || selectedDate}.`);
+        setTimeout(() => setStatusMsg(null), 3500);
+        fetchAttendance(selectedDate);
+      } else {
+        setStatusMsg(json.error || 'Failed to mark Half Day');
+      }
+    } catch (err) {
+      console.error(err);
+      setStatusMsg('Network error marking Half Day');
+    } finally {
+      setMarkingHalfDayId(null);
+    }
+  };
+
+  // Bulk Mark Selected Employees as Half Day (0.5d)
+  const handleBulkMarkHalfDay = async () => {
+    if (!canManageAttendance || isCycleLocked || selectedRecordIds.length === 0) return;
+    setBulkMarkingHalfDay(true);
+    setStatusMsg(null);
+    const selectedRecs = visibleRecords.filter((r) => selectedRecordIds.includes(r.id));
+    try {
+      await Promise.all(
+        selectedRecs.map((r) =>
+          fetch(`/api/tenants/${tenantSlug}/attendance`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              recordId: r.id,
+              employeeId: r.employeeId,
+              employeeName: r.employeeName,
+              date: r.date || selectedDate,
+              clockInTime: r.clockInTime || '10:00 AM',
+              clockOutTime: r.clockOutTime || '02:30 PM',
+              workingHours: 4.5,
+              status: 'HALF_DAY',
+              notes: 'Marked Half Day (0.5d) by Admin',
+              shiftName: r.shiftName || activeShift.name
+            })
+          })
+        )
+      );
+      setStatusMsg(`Marked ${selectedRecs.length} employee(s) as Half Day (0.5d) for ${selectedDate}.`);
+      setSelectedRecordIds([]);
+      setTimeout(() => setStatusMsg(null), 3500);
+      fetchAttendance(selectedDate);
+    } catch (err) {
+      console.error(err);
+      setStatusMsg('Error marking selected records as Half Day');
+    } finally {
+      setBulkMarkingHalfDay(false);
     }
   };
 
@@ -1537,6 +1621,32 @@ function AttendanceContent() {
               </div>
             </div>
 
+            {/* Highlighted Holiday Banner if selectedDate is a Public Holiday */}
+            {(() => {
+              const matchedHoliday = holidays.find((h) => h.date === selectedDate);
+              if (!matchedHoliday) return null;
+              return (
+                <div className="p-4 rounded-2xl bg-gradient-to-r from-purple-600 via-fuchsia-600 to-indigo-600 text-white shadow-md flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-white/20 border border-white/30 flex items-center justify-center shrink-0">
+                      <Sparkles className="w-5 h-5 text-yellow-200" />
+                    </div>
+                    <div>
+                      <div className="text-xs font-extrabold uppercase tracking-wider text-purple-100">
+                        Public Holiday Highlight
+                      </div>
+                      <div className="text-base font-black text-white">
+                        {matchedHoliday.name} ({selectedDate})
+                      </div>
+                    </div>
+                  </div>
+                  <span className="px-3 py-1 rounded-full bg-white/20 text-white text-xs font-bold border border-white/30">
+                    {matchedHoliday.isOptional ? 'Optional Holiday' : 'Paid Public Holiday'}
+                  </span>
+                </div>
+              );
+            })()}
+
             {/* KPI Metric Cards - Distinct Metrics for Clarity */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
               <div className="p-4 rounded-2xl bg-white border border-slate-200/90 shadow-xs">
@@ -1668,6 +1778,15 @@ function AttendanceContent() {
                     className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer transition-colors"
                   >
                     Clear Selection
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBulkMarkHalfDay}
+                    disabled={bulkMarkingHalfDay || isCycleLocked}
+                    className="px-4 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-bold shadow-md cursor-pointer transition-colors flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>{bulkMarkingHalfDay ? 'Marking...' : `Mark Half Day (${selectedRecordIds.length})`}</span>
                   </button>
                   <button
                     type="button"
@@ -1975,6 +2094,17 @@ function AttendanceContent() {
 
                                 {canManageAttendance && (
                                   <>
+                                    {r.status !== 'HALF_DAY' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleMarkHalfDay(r)}
+                                        disabled={isCycleLocked || markingHalfDayId === r.id}
+                                        className="px-2 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 disabled:opacity-40 disabled:cursor-not-allowed text-purple-800 border border-purple-200 font-bold text-[10px] transition-colors cursor-pointer"
+                                        title={isCycleLocked ? 'Cycle locked' : 'Mark this employee as Half Day (0.5d)'}
+                                      >
+                                        {markingHalfDayId === r.id ? '...' : 'Half Day'}
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={() => handleOpenEditRecord(r)}
@@ -3094,6 +3224,45 @@ function AttendanceContent() {
                     onChange={(e) => setRegDate(e.target.value)}
                     className="w-full p-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 font-mono text-xs focus:ring-2 focus:ring-emerald-500"
                   />
+                </div>
+
+                {/* Quick Full Day / Half Day Time Presets */}
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1.5">Duration Preset</label>
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegClockIn('10:00');
+                        setRegClockOut('19:00');
+                      }}
+                      className="px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-slate-700 hover:text-emerald-800 font-bold text-[11px] transition-colors cursor-pointer"
+                    >
+                      Full Day (9h)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegClockIn('10:00');
+                        setRegClockOut('14:30');
+                        setRegReasonCategory('Half Day / Time Adjustment');
+                      }}
+                      className="px-2.5 py-2 rounded-xl border border-purple-200 bg-purple-50/70 hover:bg-purple-100 text-purple-800 font-bold text-[11px] transition-colors cursor-pointer"
+                    >
+                      1st Half (0.5d)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRegClockIn('14:30');
+                        setRegClockOut('19:00');
+                        setRegReasonCategory('Half Day / Time Adjustment');
+                      }}
+                      className="px-2.5 py-2 rounded-xl border border-purple-200 bg-purple-50/70 hover:bg-purple-100 text-purple-800 font-bold text-[11px] transition-colors cursor-pointer"
+                    >
+                      2nd Half (0.5d)
+                    </button>
+                  </div>
                 </div>
 
                 {/* Times */}

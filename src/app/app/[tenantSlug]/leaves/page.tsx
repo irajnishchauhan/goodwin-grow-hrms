@@ -47,6 +47,16 @@ export default function TenantLeavesPage() {
     } else if (t === 'applications' || !t) {
       setActiveTab('applications');
     }
+    const mode = searchParams?.get('mode');
+    if (mode === 'halfday') {
+      const todayIso = new Date().toISOString().split('T')[0];
+      setIsHalfDay(true);
+      setTotalDays(0.5);
+      setHalfDayPeriod('FIRST_HALF');
+      setStartDate(todayIso);
+      setEndDate(todayIso);
+      setModalOpen(true);
+    }
   }, [searchParams]);
 
   // Apply Modal State
@@ -332,17 +342,41 @@ export default function TenantLeavesPage() {
           </p>
         </div>
 
-        <button
-          onClick={() => {
-            if (employees.length > 0 && !employeeId) setEmployeeId(employees[0].id);
-            if (leaveTypes.length > 0 && !leaveTypeId) setLeaveTypeId(leaveTypes[0].id);
-            setModalOpen(true);
-          }}
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-xs transition-all cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Apply For Leave</span>
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => {
+              const todayIso = new Date().toISOString().split('T')[0];
+              if (employees.length > 0 && !employeeId) setEmployeeId(employees[0].id);
+              if (leaveTypes.length > 0 && !leaveTypeId) setLeaveTypeId(leaveTypes[0].id);
+              setIsHalfDay(true);
+              setTotalDays(0.5);
+              setHalfDayPeriod('FIRST_HALF');
+              setStartDate(todayIso);
+              setEndDate(todayIso);
+              setModalOpen(true);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs shadow-xs transition-all cursor-pointer"
+          >
+            <Clock className="w-4 h-4" />
+            <span>Apply Half Day (0.5d)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (employees.length > 0 && !employeeId) setEmployeeId(employees[0].id);
+              if (leaveTypes.length > 0 && !leaveTypeId) setLeaveTypeId(leaveTypes[0].id);
+              setIsHalfDay(false);
+              setTotalDays(1);
+              setModalOpen(true);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-xs transition-all cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Apply For Leave</span>
+          </button>
+        </div>
       </div>
 
       {/* Leave Tracking Balance Cards (Available, Used, Pending) */}
