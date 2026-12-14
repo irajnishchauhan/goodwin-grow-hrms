@@ -2,8 +2,9 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { Clock, Play, Square, CheckCircle2, AlertCircle, RefreshCw, Sparkles, ChevronRight } from 'lucide-react';
+import { Clock, Play, Square, CheckCircle2, AlertCircle, RefreshCw, Sparkles, ChevronRight, Share2 } from 'lucide-react';
 import { User, AttendanceRecord, Employee, Shift } from '@/lib/types';
+import { captureQuickGps, buildPunchWhatsAppText, openWhatsAppShare } from '@/lib/punchProof';
 
 interface KekaTopClockWidgetProps {
   tenantSlug: string;
@@ -124,6 +125,7 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
     const empEmail = employee?.workEmail || user?.email;
 
     try {
+      const gps = await captureQuickGps(2000);
       const res = await fetch(`/api/tenants/${tenantSlug}/attendance`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -134,7 +136,8 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
           notes: action === 'IN' ? 'Keka Web Clock-In' : 'Keka Web Clock-Out',
           clientTime: timeNow,
           clientDate,
-          timezone: tz
+          timezone: tz,
+          gps
         })
       });
 
@@ -248,6 +251,30 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
           </>
         )}
       </div>
+
+      {/* 1-Click Share Verified Punch Receipt to WhatsApp (No Screenshot Needed) */}
+      {(isClockedIn || isClockedOut) && todayRecord && (
+        <button
+          type="button"
+          onClick={() => {
+            const text = buildPunchWhatsAppText({
+              employeeName: employee ? `${employee.firstName} ${employee.lastName}`.trim() : user?.name || 'Employee',
+              employeeCode: employee?.employeeCode,
+              date: todayRecord.date || getTodayDateStr(),
+              action: isClockedOut ? 'OUT' : 'IN',
+              clockInTime: todayRecord.clockInTime,
+              clockOutTime: todayRecord.clockOutTime,
+              status: todayRecord.status
+            });
+            openWhatsAppShare(text);
+          }}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold transition-all cursor-pointer"
+          title="Share verified text punch receipt to WhatsApp Reporting Group (no screenshot needed)"
+        >
+          <Share2 className="w-3 h-3 text-emerald-600" />
+          <span className="hidden md:inline">Share WA</span>
+        </button>
+      )}
 
       {/* Quick Attendance Regularization Shortcut */}
       <Link

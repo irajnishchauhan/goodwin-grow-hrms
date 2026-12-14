@@ -15,12 +15,18 @@ import {
   Send,
   Sparkles,
   Users,
+  Camera,
+  Share2,
+  Copy,
+  Check,
   X
 } from 'lucide-react';
 import { Employee, Shift, LeaveType, LeaveApplication, SalarySlip, Holiday, EmployeeDocument, Tenant } from '@/lib/types';
 import { useCurrentUser } from '@/lib/auth/useCurrentUser';
 import MonthlyAttendanceCalendar from '@/components/MonthlyAttendanceCalendar';
 import HighlightedHolidaysCard from '@/components/HighlightedHolidaysCard';
+import PunchSelfieModal from '@/components/PunchSelfieModal';
+import { captureQuickGps, buildPunchWhatsAppText, openWhatsAppShare, GpsLocationProof } from '@/lib/punchProof';
 import { downloadPayslipPDF } from '@/lib/pdf/generatePayslipPDF';
 import { downloadDocumentPDF } from '@/lib/pdf/generateDocumentPDF';
 
@@ -57,6 +63,9 @@ export default function EmployeeSelfServiceDashboard() {
   const [clockOutTime, setClockOutTime] = useState<string | null>(null);
   const [punchLoading, setPunchLoading] = useState(false);
   const [punchMessage, setPunchMessage] = useState<string | null>(null);
+  const [lastPunchGps, setLastPunchGps] = useState<GpsLocationProof | null>(null);
+  const [selfieModalOpen, setSelfieModalOpen] = useState(false);
+  const [receiptCopied, setReceiptCopied] = useState(false);
   const [calendarKey, setCalendarKey] = useState(0);
   const [activeShift, setActiveShift] = useState<{
     id: string;
@@ -373,6 +382,8 @@ export default function EmployeeSelfServiceDashboard() {
     const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
 
     try {
+      const gps = await captureQuickGps(2000);
+      if (gps) setLastPunchGps(gps);
       const res = await fetch(`/api/tenants/${tenantSlug}/attendance`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -383,7 +394,8 @@ export default function EmployeeSelfServiceDashboard() {
           notes: action === 'IN' ? 'Keka Web Punch-In' : 'Keka Web Punch-Out',
           clientTime: timeNow,
           clientDate,
-          timezone: userTz
+          timezone: userTz,
+          gps
         })
       });
 
@@ -605,6 +617,69 @@ export default function EmployeeSelfServiceDashboard() {
               <Clock className="w-4 h-4" />
               <span>{punchLoading ? 'Clocking Out...' : 'Clock Out Now'}</span>
             </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setSelfieModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs shadow-xs transition-all cursor-pointer"
+            title="Clock In/Out with live Selfie + GPS location proof"
+          >
+            <Camera className="w-4 h-4 text-emerald-400" />
+            <span>Selfie + GPS Punch</span>
+          </button>
+
+          {(isClockedIn || clockOutTime) && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const text = buildPunchWhatsAppText({
+                    companyName: tenant?.name,
+                    employeeName: `${currentEmp.firstName} ${currentEmp.lastName}`.trim(),
+                    employeeCode: currentEmp.employeeCode,
+                    date: todayIsoStr,
+                    action: isClockedIn ? 'IN' : 'OUT',
+                    clockInTime,
+                    clockOutTime,
+                    gps: lastPunchGps
+                  });
+                  openWhatsAppShare(text);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 font-bold text-xs transition-all cursor-pointer"
+                title="Share verified text punch receipt on WhatsApp (no screenshot upload needed!)"
+              >
+                <Share2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Share Punch to WhatsApp</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const text = buildPunchWhatsAppText({
+                    companyName: tenant?.name,
+                    employeeName: `${currentEmp.firstName} ${currentEmp.lastName}`.trim(),
+                    employeeCode: currentEmp.employeeCode,
+                    date: todayIsoStr,
+                    action: isClockedIn ? 'IN' : 'OUT',
+                    clockInTime,
+                    clockOutTime,
+                    gps: lastPunchGps
+                  });
+                  try {
+                    await navigator.clipboard.writeText(text);
+                    setReceiptCopied(true);
+                    setTimeout(() => setReceiptCopied(false), 2500);
+                  } catch {
+                    // ignore
+                  }
+                }}
+                className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold text-xs transition-all cursor-pointer"
+                title="Copy verified punch receipt text"
+              >
+                {receiptCopied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-slate-500" />}
+                <span>{receiptCopied ? 'Copied!' : 'Copy Receipt'}</span>
+              </button>
+            </>
           )}
 
           <button
@@ -1295,6 +1370,30 @@ export default function EmployeeSelfServiceDashboard() {
           </div>
         </div>
       )}
+      {/* Live Selfie + GPS Verified Punch Modal */}
+      <PunchSelfieModal
+        open={selfieModalOpen}
+        onClose={() => setSelfieModalOpen(false)}
+        action={isClockedIn ? 'OUT' : 'IN'}
+        tenantSlug={tenantSlug}
+        companyName={tenant?.name}
+        employeeId={currentEmp.id}
+        employeeName={`${currentEmp.firstName} ${currentEmp.lastName}`.trim()}
+        employeeCode={currentEmp.employeeCode}
+        employeeEmail={currentEmp.workEmail}
+        onSuccess={(rec) => {
+          if (isClockedIn) {
+            setIsClockedIn(false);
+            setClockOutTime(rec?.clockOutTime || null);
+          } else {
+            setIsClockedIn(true);
+            setClockInTime(rec?.clockInTime || null);
+            setClockOutTime(null);
+          }
+          setCalendarKey((k) => k + 1);
+          window.dispatchEvent(new Event('hrms-attendance-punch'));
+        }}
+      />
     </div>
   );
 }

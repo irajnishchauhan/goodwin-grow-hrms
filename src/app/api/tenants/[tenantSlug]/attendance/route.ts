@@ -149,6 +149,9 @@ export async function GET(
         return r;
       });
 
+    const allProofs = await SupabaseStore.getResourceItems<any>(tenant.id, 'punch_proof');
+    const punchProofs = allProofs.filter((p) => p && p.date === targetDate);
+
     const payload = {
       records: loggedRecords,
       monthRecords,
@@ -158,6 +161,7 @@ export async function GET(
       regularizations: regularizations.filter((r) => activeEmployeeIds.has(r.employeeId)),
       shifts,
       holidays,
+      punchProofs,
       stats,
       workingDays: tenant.workingDays || ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'],
       weeklyOffDays: tenant.weeklyOffDays || [],
@@ -358,16 +362,46 @@ export async function POST(
 
     db.clearExcludedAttendanceKey(tenant.id, effectiveEmpId, today);
 
+    const gps = body.gps;
+    const selfieDataUrl = typeof body.selfieDataUrl === 'string' && body.selfieDataUrl.startsWith('data:image/')
+      ? body.selfieDataUrl.slice(0, 120000)
+      : undefined;
+
+    const gpsNoteSuffix = gps && gps.label && !(notes || '').includes(gps.label)
+      ? ` · GPS ${gps.label}`
+      : '';
+    const finalNotes = `${notes || (action === 'IN' ? 'Web Clock-In' : 'Web Clock-Out')}${gpsNoteSuffix}`;
+
     const record = db.recordPunch(
       tenant.id,
       effectiveEmpId,
       action,
-      notes,
+      finalNotes,
       clientTime,
       clientDate,
       timezone
     );
     await SupabaseStore.saveAttendance(record);
+
+    if (gps || selfieDataUrl) {
+      await SupabaseStore.saveResourceItem(
+        'punch_proof',
+        {
+          id: `proof-${effectiveEmpId}-${today}-${action}`,
+          tenantId: tenant.id,
+          employeeId: effectiveEmpId,
+          employeeName: `${emp.firstName} ${emp.lastName}`.trim(),
+          date: today,
+          action,
+          time: action === 'IN' ? record.clockInTime || clientTime : record.clockOutTime || clientTime,
+          gps: gps || undefined,
+          selfieDataUrl,
+          createdAt: new Date().toISOString()
+        },
+        emp.workEmail || 'employee@goodwingrow.ai'
+      );
+    }
+
     SupabaseStore.invalidate(tenant.id);
     SupabaseStore.invalidate(tenantSlug);
 
