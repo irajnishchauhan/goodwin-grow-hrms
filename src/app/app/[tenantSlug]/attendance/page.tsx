@@ -53,11 +53,15 @@ import { formatTimeTo12Hour, getLateCutoffDisplay } from '@/lib/attendanceCalcul
 import {
   buildDailyTeamWhatsAppReport,
   openWhatsAppShare,
-  PunchProofRecord
+  PunchProofRecord,
+  captureMandatoryGps,
+  isAsmEmployee,
+  PunchWorkMode
 } from '@/lib/punchProof';
 import { useCurrentUser } from '@/lib/auth/useCurrentUser';
 import RoleGuard from '@/components/RoleGuard';
 import HolidayCalendarManager from '@/components/HolidayCalendarManager';
+import PunchSelfieModal from '@/components/PunchSelfieModal';
 import MonthlyAttendanceCalendar from '@/components/MonthlyAttendanceCalendar';
 
 function AttendanceContent() {
@@ -119,6 +123,8 @@ function AttendanceContent() {
 
   const [loading, setLoading] = useState(true);
   const [punchLoading, setPunchLoading] = useState(false);
+  const [punchWorkMode, setPunchWorkMode] = useState<PunchWorkMode>('OFFICE');
+  const [selfieModalAction, setSelfieModalAction] = useState<'IN' | 'OUT' | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const router = useRouter();
@@ -450,8 +456,15 @@ function AttendanceContent() {
       setStatusMsg('No employee profile associated with your user session.');
       return;
     }
+
+    // ASM On-Field punches require live Selfie + GPS via modal
+    if (punchWorkMode === 'ON_FIELD' && isAsmEmployee(currentEmp.designationTitle)) {
+      setSelfieModalAction(action);
+      return;
+    }
+
     setPunchLoading(true);
-    setStatusMsg(null);
+    setStatusMsg('Detecting mandatory GPS location...');
 
     // Immediately remove from deleted keys so punch shows up without delay
     const delKey = `${currentEmp.id}::${selectedDate}`;
@@ -459,6 +472,14 @@ function AttendanceContent() {
     saveDeletedKeys(unblocked);
 
     try {
+      const gpsResult = await captureMandatoryGps(7000);
+      if (!gpsResult.gps) {
+        setStatusMsg(
+          gpsResult.error || 'GPS is mandatory to punch. Please turn on Location/GPS and allow browser access.'
+        );
+        return;
+      }
+
       const now = new Date();
       const clientTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const clientDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -471,10 +492,12 @@ function AttendanceContent() {
           employeeId: currentEmp.id,
           employeeEmail: currentEmp.workEmail,
           action,
-          notes: action === 'IN' ? 'Keka Web Punch-In' : 'Keka Web Punch-Out',
+          workMode: punchWorkMode,
+          notes: `${action === 'IN' ? 'Keka Web Punch-In' : 'Keka Web Punch-Out'}${punchWorkMode === 'ON_FIELD' ? ' (On Field)' : ''}`,
           clientTime,
           clientDate,
-          timezone: tz
+          timezone: tz,
+          gps: gpsResult.gps
         })
       });
       const json = await res.json();
@@ -1574,14 +1597,39 @@ function AttendanceContent() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setPunchWorkMode('OFFICE')}
+                      className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                        punchWorkMode === 'OFFICE'
+                          ? 'bg-slate-900 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Office / Base
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPunchWorkMode('ON_FIELD')}
+                      className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                        punchWorkMode === 'ON_FIELD'
+                          ? 'bg-amber-600 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      On Field{isAsmEmployee(currentEmp.designationTitle) ? ' (Selfie Req.)' : ''}
+                    </button>
+                  </div>
+
                   <button
                     onClick={() => handlePunch('IN')}
                     disabled={punchLoading || isCycleLocked || Boolean(myTodayRecord?.clockInTime && !myTodayRecord?.clockOutTime)}
                     className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-md shadow-emerald-700/20 transition-all hover:scale-102 disabled:opacity-40 disabled:hover:scale-100 cursor-pointer"
                   >
                     <Play className="w-3.5 h-3.5 fill-white" />
-                    <span>{isCycleLocked ? 'Cycle Locked' : myTodayRecord?.clockInTime && !myTodayRecord?.clockOutTime ? 'Already Clocked In' : myTodayRecord?.clockOutTime ? 'Punch In Again' : 'Clock In Now'}</span>
+                    <span>{punchLoading ? 'Verifying GPS...' : isCycleLocked ? 'Cycle Locked' : myTodayRecord?.clockInTime && !myTodayRecord?.clockOutTime ? 'Already Clocked In' : myTodayRecord?.clockOutTime ? 'Punch In Again' : 'Clock In Now'}</span>
                   </button>
 
                   <button
@@ -1590,7 +1638,7 @@ function AttendanceContent() {
                     className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-md shadow-rose-700/20 transition-all hover:scale-102 disabled:opacity-40 disabled:hover:scale-100 cursor-pointer"
                   >
                     <Square className="w-3.5 h-3.5 fill-white" />
-                    <span>{isCycleLocked ? 'Cycle Locked' : myTodayRecord?.clockOutTime ? 'Shift Completed' : 'Clock Out'}</span>
+                    <span>{punchLoading ? 'Verifying GPS...' : isCycleLocked ? 'Cycle Locked' : myTodayRecord?.clockOutTime ? 'Shift Completed' : 'Clock Out'}</span>
                   </button>
                 </div>
               </div>
@@ -3619,6 +3667,27 @@ function AttendanceContent() {
               </div>
             </div>
           </div>
+        )}
+
+        {/* Mandatory Selfie + GPS Modal for ASM On-Field punches */}
+        {currentEmp && selfieModalAction && (
+          <PunchSelfieModal
+            open={Boolean(selfieModalAction)}
+            onClose={() => setSelfieModalAction(null)}
+            action={selfieModalAction}
+            tenantSlug={tenantSlug}
+            companyName={tenant?.name}
+            employeeId={currentEmp.id}
+            employeeName={`${currentEmp.firstName} ${currentEmp.lastName}`.trim()}
+            employeeCode={currentEmp.employeeCode}
+            employeeEmail={currentEmp.workEmail}
+            designationTitle={currentEmp.designationTitle}
+            initialWorkMode={punchWorkMode}
+            onSuccess={async () => {
+              await fetchAttendance(selectedDate);
+              window.dispatchEvent(new Event('hrms-attendance-punch'));
+            }}
+          />
         )}
       </div>
     </RoleGuard>

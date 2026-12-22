@@ -1,10 +1,24 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, MapPin, CheckCircle2, X, Share2, Copy, Check, RefreshCw } from 'lucide-react';
 import {
-  captureQuickGps,
+  Camera,
+  MapPin,
+  CheckCircle2,
+  X,
+  Share2,
+  Copy,
+  Check,
+  RefreshCw,
+  Building2,
+  Compass,
+  ShieldAlert
+} from 'lucide-react';
+import {
+  captureMandatoryGps,
   GpsLocationProof,
+  PunchWorkMode,
+  isAsmEmployee,
   buildPunchWhatsAppText,
   openWhatsAppShare
 } from '@/lib/punchProof';
@@ -19,7 +33,12 @@ interface PunchSelfieModalProps {
   employeeName: string;
   employeeCode?: string;
   employeeEmail?: string;
-  onSuccess: (record: any) => void;
+  designationTitle?: string;
+  initialWorkMode?: PunchWorkMode;
+  onSuccess: (
+    record: any,
+    meta?: { gps: GpsLocationProof; workMode: PunchWorkMode; hasSelfie: boolean }
+  ) => void;
 }
 
 export default function PunchSelfieModal({
@@ -32,20 +51,27 @@ export default function PunchSelfieModal({
   employeeName,
   employeeCode,
   employeeEmail,
+  designationTitle,
+  initialWorkMode = 'OFFICE',
   onSuccess
 }: PunchSelfieModalProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
+  const [workMode, setWorkMode] = useState<PunchWorkMode>(initialWorkMode);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
   const [gps, setGps] = useState<GpsLocationProof | null>(null);
   const [gpsStatus, setGpsStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const [gpsError, setGpsError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [completedReceipt, setCompletedReceipt] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const isAsm = isAsmEmployee(designationTitle);
+  const isSelfieMandatory = workMode === 'ON_FIELD' && isAsm;
 
   const stopCamera = () => {
     if (streamRef.current) {
@@ -58,7 +84,7 @@ export default function PunchSelfieModal({
     setCameraError(null);
     setCapturedPhoto(null);
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setCameraError('Camera not available on this device — you can still punch with GPS verification.');
+      setCameraError('Camera not available on this device.');
       return;
     }
     try {
@@ -71,7 +97,22 @@ export default function PunchSelfieModal({
         videoRef.current.srcObject = stream;
       }
     } catch {
-      setCameraError('Camera permission denied — you can still complete punch with GPS verification.');
+      setCameraError('Camera permission denied. Allow camera access in browser settings.');
+    }
+  };
+
+  const detectGps = async () => {
+    setGpsStatus('loading');
+    setGpsError(null);
+    const result = await captureMandatoryGps(7000);
+    if (result.gps) {
+      setGps(result.gps);
+      setGpsStatus('ready');
+      setGpsError(null);
+    } else {
+      setGps(null);
+      setGpsStatus('unavailable');
+      setGpsError(result.error || 'GPS location is mandatory to punch. Please turn on GPS.');
     }
   };
 
@@ -85,22 +126,14 @@ export default function PunchSelfieModal({
       return;
     }
 
+    setWorkMode(initialWorkMode);
     startCamera();
-    setGpsStatus('loading');
-    captureQuickGps(3500).then((loc) => {
-      if (loc) {
-        setGps(loc);
-        setGpsStatus('ready');
-      } else {
-        setGps(null);
-        setGpsStatus('unavailable');
-      }
-    });
+    detectGps();
 
     return () => {
       stopCamera();
     };
-  }, [open]);
+  }, [open, initialWorkMode]);
 
   if (!open) return null;
 
@@ -122,10 +155,21 @@ export default function PunchSelfieModal({
     ctx.drawImage(video, sx, sy, minSide, minSide, 0, 0, size, size);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
     setCapturedPhoto(dataUrl);
+    setError(null);
     stopCamera();
   };
 
   const handleConfirmPunch = async () => {
+    if (!gps) {
+      setError('GPS location is mandatory. Please turn on GPS/Location and click Retry GPS.');
+      return;
+    }
+
+    if (isSelfieMandatory && !capturedPhoto) {
+      setError('Live selfie is mandatory for ASM when punching On Field. Please capture your selfie first.');
+      return;
+    }
+
     setSubmitting(true);
     setError(null);
 
@@ -135,8 +179,9 @@ export default function PunchSelfieModal({
     const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
 
     const proofTags = [
+      workMode === 'ON_FIELD' ? 'On Field' : null,
       capturedPhoto ? 'Selfie Verified' : null,
-      gps ? `GPS ${gps.label}` : null
+      `GPS ${gps.label}`
     ].filter(Boolean);
 
     try {
@@ -147,7 +192,8 @@ export default function PunchSelfieModal({
           employeeId,
           employeeEmail,
           action,
-          notes: `Verified ${action === 'IN' ? 'Clock-In' : 'Clock-Out'}${proofTags.length > 0 ? ` (${proofTags.join(' · ')})` : ''}`,
+          workMode,
+          notes: `Verified ${action === 'IN' ? 'Clock-In' : 'Clock-Out'} (${proofTags.join(' · ')})`,
           clientTime: timeNow,
           clientDate,
           timezone: userTz,
@@ -172,12 +218,13 @@ export default function PunchSelfieModal({
         clockInTime: rec?.clockInTime || (action === 'IN' ? timeNow : undefined),
         clockOutTime: rec?.clockOutTime || (action === 'OUT' ? timeNow : undefined),
         status: rec?.status,
+        workMode,
         gps,
         hasSelfie: Boolean(capturedPhoto)
       });
 
       setCompletedReceipt(receipt);
-      onSuccess(rec);
+      onSuccess(rec, { gps, workMode, hasSelfie: Boolean(capturedPhoto) });
     } catch {
       setError('Network error recording punch. Please try again.');
     } finally {
@@ -195,6 +242,8 @@ export default function PunchSelfieModal({
       // ignore clipboard errors
     }
   };
+
+  const canSubmit = !submitting && gpsStatus === 'ready' && Boolean(gps) && (!isSelfieMandatory || Boolean(capturedPhoto));
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs">
@@ -260,6 +309,50 @@ export default function PunchSelfieModal({
             </div>
           ) : (
             <>
+              {/* Work Mode Selector */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">Work Mode</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorkMode('OFFICE');
+                      setError(null);
+                    }}
+                    className={`py-2 px-3 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      workMode === 'OFFICE'
+                        ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>Office / Base</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorkMode('ON_FIELD');
+                      setError(null);
+                    }}
+                    className={`py-2 px-3 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                      workMode === 'ON_FIELD'
+                        ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    <span>On Field</span>
+                  </button>
+                </div>
+              </div>
+
+              {isSelfieMandatory && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-center gap-2 text-[11px] font-semibold">
+                  <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>ASM On-Field Policy: Live Selfie &amp; GPS are both mandatory to punch.</span>
+                </div>
+              )}
+
               {error && (
                 <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-medium">
                   {error}
@@ -267,13 +360,20 @@ export default function PunchSelfieModal({
               )}
 
               {/* Camera Preview / Captured Selfie */}
-              <div className="relative rounded-2xl bg-slate-950 overflow-hidden aspect-square max-h-60 mx-auto w-full flex items-center justify-center border border-slate-200">
+              <div className="relative rounded-2xl bg-slate-950 overflow-hidden aspect-square max-h-56 mx-auto w-full flex items-center justify-center border border-slate-200">
                 {capturedPhoto ? (
                   <img src={capturedPhoto} alt="Captured selfie" className="w-full h-full object-cover" />
                 ) : cameraError ? (
-                  <div className="p-6 text-center text-slate-300 text-xs space-y-2">
+                  <div className="p-6 text-center text-slate-300 text-xs space-y-2.5">
                     <Camera className="w-8 h-8 text-slate-500 mx-auto" />
                     <p>{cameraError}</p>
+                    <button
+                      type="button"
+                      onClick={startCamera}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold text-[11px] cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" /> Retry Camera
+                    </button>
                   </div>
                 ) : (
                   <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
@@ -297,20 +397,21 @@ export default function PunchSelfieModal({
                       onClick={handleCaptureSelfie}
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs cursor-pointer"
                     >
-                      <Camera className="w-3.5 h-3.5 text-emerald-400" /> Capture Selfie
+                      <Camera className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>{isSelfieMandatory ? 'Capture Mandatory Selfie' : 'Capture Selfie'}</span>
                     </button>
                   )}
                 </div>
               )}
 
-              {/* GPS Verification Status */}
+              {/* Mandatory GPS Verification Status */}
               <div
                 className={`p-3 rounded-xl border flex items-center justify-between gap-2 text-[11px] ${
                   gpsStatus === 'ready'
                     ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                     : gpsStatus === 'loading'
                     ? 'bg-blue-50 border-blue-200 text-blue-800'
-                    : 'bg-amber-50 border-amber-200 text-amber-800'
+                    : 'bg-rose-50 border-rose-200 text-rose-800'
                 }`}
               >
                 <div className="flex items-center gap-2">
@@ -319,10 +420,19 @@ export default function PunchSelfieModal({
                     {gpsStatus === 'ready' && gps
                       ? `GPS Locked: ${gps.label}${gps.accuracy ? ` (±${gps.accuracy}m)` : ''}`
                       : gpsStatus === 'loading'
-                      ? 'Detecting GPS location...'
-                      : 'GPS unavailable (punch will still be logged)'}
+                      ? 'Detecting mandatory GPS location...'
+                      : gpsError || 'GPS is OFF or blocked — turn on GPS to punch.'}
                   </span>
                 </div>
+                {gpsStatus === 'unavailable' && (
+                  <button
+                    type="button"
+                    onClick={detectGps}
+                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[10px] cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" /> Retry GPS
+                  </button>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
@@ -335,14 +445,18 @@ export default function PunchSelfieModal({
                 </button>
                 <button
                   type="button"
-                  disabled={submitting}
+                  disabled={!canSubmit}
                   onClick={handleConfirmPunch}
-                  className={`px-5 py-2.5 rounded-xl text-white font-bold text-xs shadow-xs cursor-pointer disabled:opacity-50 ${
+                  className={`px-5 py-2.5 rounded-xl text-white font-bold text-xs shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                     action === 'IN' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'
                   }`}
                 >
                   {submitting
                     ? 'Logging Punch...'
+                    : !gps
+                    ? 'Turn On GPS to Punch'
+                    : isSelfieMandatory && !capturedPhoto
+                    ? 'Capture Selfie to Punch'
                     : `Confirm Verified ${action === 'IN' ? 'Clock-In' : 'Clock-Out'}`}
                 </button>
               </div>

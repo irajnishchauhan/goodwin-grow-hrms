@@ -2,9 +2,31 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import { Clock, Play, Square, CheckCircle2, AlertCircle, RefreshCw, Sparkles, ChevronRight, Share2 } from 'lucide-react';
-import { User, AttendanceRecord, Employee, Shift } from '@/lib/types';
-import { captureQuickGps, buildPunchWhatsAppText, openWhatsAppShare } from '@/lib/punchProof';
+import {
+  Clock,
+  Play,
+  Square,
+  CheckCircle2,
+  AlertCircle,
+  RefreshCw,
+  Sparkles,
+  Share2,
+  Building2,
+  Compass
+} from 'lucide-react';
+import { User, AttendanceRecord, Employee } from '@/lib/types';
+import {
+  captureMandatoryGps,
+  buildPunchWhatsAppText,
+  openWhatsAppShare,
+  GpsLocationProof,
+  PunchWorkMode,
+  isAsmEmployee,
+  parseGpsFromNotes,
+  parseWorkModeFromNotes,
+  hasSelfieFromNotes
+} from '@/lib/punchProof';
+import PunchSelfieModal from '@/components/PunchSelfieModal';
 
 interface KekaTopClockWidgetProps {
   tenantSlug: string;
@@ -17,15 +39,19 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
   const [currentTime, setCurrentTime] = useState<Date | null>(null);
   const [todayRecord, setTodayRecord] = useState<AttendanceRecord | null>(null);
   const [employee, setEmployee] = useState<Employee | null>(null);
+  const [companyName, setCompanyName] = useState<string | undefined>(undefined);
   const [shift, setShift] = useState<{
     name: string;
     formattedStart: string;
     formattedEnd: string;
     graceMinutes: number;
   } | null>(null);
-  const [loading, setLoading] = useState(false);
   const [punching, setPunching] = useState(false);
+  const [workMode, setWorkMode] = useState<PunchWorkMode>('OFFICE');
+  const [lastGps, setLastGps] = useState<GpsLocationProof | null>(null);
+  const [selfieModalAction, setSelfieModalAction] = useState<'IN' | 'OUT' | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastIsError, setToastIsError] = useState(false);
 
   // Live timer tick
   useEffect(() => {
@@ -39,6 +65,12 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
   const getTodayDateStr = () => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+
+  const showToast = (msg: string, isError = false) => {
+    setToastMessage(msg);
+    setToastIsError(isError);
+    setTimeout(() => setToastMessage(null), isError ? 7000 : 5000);
   };
 
   const fetchAttendanceStatus = useCallback(async () => {
@@ -60,6 +92,12 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
         attRes.json().catch(() => ({})),
         empRes.json().catch(() => ({}))
       ]);
+
+      if (empJson.success && empJson.data?.tenant?.name) {
+        setCompanyName(empJson.data.tenant.name);
+      } else if (attJson.success && attJson.data?.tenant?.name) {
+        setCompanyName(attJson.data.tenant.name);
+      }
 
       let matchedEmp: Employee | null = null;
       if (empJson.success && Array.isArray(empJson.data?.employees)) {
@@ -92,6 +130,10 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
           roster.find((r) => r.employeeId === empId && r.date === todayDate && (r.clockInTime || r.clockOutTime)) ||
           null;
         setTodayRecord(rec);
+        const parsedGps = parseGpsFromNotes(rec?.notes);
+        if (parsedGps) {
+          setLastGps(parsedGps);
+        }
       }
     } catch (e) {
       console.warn('Failed to fetch clock status', e);
@@ -113,6 +155,13 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
 
   const handlePunch = async (action: 'IN' | 'OUT') => {
     if (!employee && !user) return;
+
+    // ASM On-Field punches require a live selfie + GPS via modal
+    if (workMode === 'ON_FIELD' && isAsmEmployee(employee?.designationTitle)) {
+      setSelfieModalAction(action);
+      return;
+    }
+
     setPunching(true);
     setToastMessage(null);
 
@@ -125,7 +174,15 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
     const empEmail = employee?.workEmail || user?.email;
 
     try {
-      const gps = await captureQuickGps(2000);
+      const gpsResult = await captureMandatoryGps(7000);
+      if (!gpsResult.gps) {
+        showToast(
+          gpsResult.error || 'GPS is mandatory to punch. Please turn on Location/GPS and try again.',
+          true
+        );
+        return;
+      }
+
       const res = await fetch(`/api/tenants/${tenantSlug}/attendance`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -133,40 +190,52 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
           employeeId: empId,
           employeeEmail: empEmail,
           action,
-          notes: action === 'IN' ? 'Keka Web Clock-In' : 'Keka Web Clock-Out',
+          workMode,
+          notes: `${action === 'IN' ? 'Keka Web Clock-In' : 'Keka Web Clock-Out'}${workMode === 'ON_FIELD' ? ' (On Field)' : ''}`,
           clientTime: timeNow,
           clientDate,
           timezone: tz,
-          gps
+          gps: gpsResult.gps
         })
       });
 
       const json = await res.json();
       if (json.success) {
-        setToastMessage(json.message || `Web Clock ${action === 'IN' ? 'In' : 'Out'} Successful!`);
+        setLastGps(gpsResult.gps);
+        showToast(json.message || `Web Clock ${action === 'IN' ? 'In' : 'Out'} Successful!`);
         await fetchAttendanceStatus();
         // Notify all other components on the page
         window.dispatchEvent(new Event(ATTENDANCE_PUNCH_EVENT));
       } else {
-        setToastMessage(json.error || 'Failed to record punch.');
+        showToast(json.error || 'Failed to record punch.', true);
       }
     } catch {
-      setToastMessage('Network error logging punch.');
+      showToast('Network error logging punch.', true);
     } finally {
       setPunching(false);
-      setTimeout(() => setToastMessage(null), 5000);
     }
   };
 
   const isClockedIn = Boolean(todayRecord?.clockInTime && !todayRecord?.clockOutTime);
   const isClockedOut = Boolean(todayRecord?.clockOutTime);
+  const isAsm = isAsmEmployee(employee?.designationTitle);
 
   return (
     <div className="relative flex items-center gap-2 sm:gap-3">
       {/* Toast Feedback */}
       {toastMessage && (
-        <div className="absolute top-12 left-1/2 -translate-x-1/2 z-50 px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-[11px] font-semibold shadow-xl border border-slate-700 flex items-center gap-1.5 animate-in fade-in slide-in-from-top-2 whitespace-nowrap">
-          <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+        <div
+          className={`absolute top-12 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-xl text-white text-[11px] font-semibold shadow-xl border flex items-center gap-1.5 animate-in fade-in slide-in-from-top-2 max-w-xs sm:max-w-md ${
+            toastIsError
+              ? 'bg-rose-700 border-rose-500'
+              : 'bg-slate-900 border-slate-700'
+          }`}
+        >
+          {toastIsError ? (
+            <AlertCircle className="w-3.5 h-3.5 text-rose-200 shrink-0" />
+          ) : (
+            <Sparkles className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+          )}
           <span>{toastMessage}</span>
         </div>
       )}
@@ -184,6 +253,37 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
         <div className="text-[10px] text-slate-400 font-medium">
           {shift ? `${shift.formattedStart} - ${shift.formattedEnd}` : '10:00 AM - 07:00 PM'}
         </div>
+      </div>
+
+      {/* Compact Office / On Field Selector */}
+      <div
+        className="hidden sm:flex items-center bg-slate-100 p-0.5 rounded-full border border-slate-200 text-[10px] font-bold"
+        title={isAsm ? 'On Field requires live Selfie + GPS for ASM' : 'Select Work Mode (GPS mandatory)'}
+      >
+        <button
+          type="button"
+          onClick={() => setWorkMode('OFFICE')}
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded-full transition-all cursor-pointer ${
+            workMode === 'OFFICE'
+              ? 'bg-slate-900 text-white shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Building2 className="w-3 h-3" />
+          <span>Office</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setWorkMode('ON_FIELD')}
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded-full transition-all cursor-pointer ${
+            workMode === 'ON_FIELD'
+              ? 'bg-amber-600 text-white shadow-2xs'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Compass className="w-3 h-3" />
+          <span>On Field</span>
+        </button>
       </div>
 
       {/* Keka Web Clock-In / Clock-Out Widget Pill */}
@@ -205,10 +305,10 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
               disabled={punching}
               onClick={() => handlePunch('OUT')}
               className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold shadow-xs hover:shadow transition-all cursor-pointer disabled:opacity-50"
-              title="Click to Clock Out of your shift"
+              title="Click to Clock Out (GPS mandatory)"
             >
               <Square className="w-3 h-3 fill-white" />
-              <span>{punching ? 'Clocking Out...' : 'Web Clock-Out'}</span>
+              <span>{punching ? 'Verifying GPS...' : 'Web Clock-Out'}</span>
             </button>
           </>
         ) : isClockedOut ? (
@@ -225,10 +325,10 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
               disabled={punching}
               onClick={() => handlePunch('IN')}
               className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-xs hover:shadow transition-all cursor-pointer disabled:opacity-50"
-              title="Clock In again for second half or split shift"
+              title="Clock In again (GPS mandatory)"
             >
               <Play className="w-3 h-3 fill-white" />
-              <span>{punching ? 'Clocking In...' : 'Clock In Again'}</span>
+              <span>{punching ? 'Verifying GPS...' : 'Clock In Again'}</span>
             </button>
           </>
         ) : (
@@ -243,10 +343,10 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
               disabled={punching}
               onClick={() => handlePunch('IN')}
               className="flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold shadow-xs hover:shadow transition-all cursor-pointer disabled:opacity-50"
-              title="Click to Clock In for today's shift"
+              title="Click to Clock In (GPS mandatory)"
             >
               <Play className="w-3 h-3 fill-white" />
-              <span>{punching ? 'Clocking In...' : 'Web Clock-In'}</span>
+              <span>{punching ? 'Verifying GPS...' : 'Web Clock-In'}</span>
             </button>
           </>
         )}
@@ -257,14 +357,21 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
         <button
           type="button"
           onClick={() => {
+            const effectiveGps = lastGps || parseGpsFromNotes(todayRecord.notes);
+            const effectiveMode = parseWorkModeFromNotes(todayRecord.notes);
+            const effectiveSelfie = hasSelfieFromNotes(todayRecord.notes);
             const text = buildPunchWhatsAppText({
+              companyName,
               employeeName: employee ? `${employee.firstName} ${employee.lastName}`.trim() : user?.name || 'Employee',
               employeeCode: employee?.employeeCode,
               date: todayRecord.date || getTodayDateStr(),
               action: isClockedOut ? 'OUT' : 'IN',
               clockInTime: todayRecord.clockInTime,
               clockOutTime: todayRecord.clockOutTime,
-              status: todayRecord.status
+              status: todayRecord.status,
+              workMode: effectiveMode,
+              gps: effectiveGps,
+              hasSelfie: effectiveSelfie
             });
             openWhatsAppShare(text);
           }}
@@ -285,6 +392,28 @@ export default function KekaTopClockWidget({ tenantSlug, user }: KekaTopClockWid
         <RefreshCw className="w-3 h-3 text-amber-600" />
         <span className="hidden xl:inline">Regularize</span>
       </Link>
+
+      {/* Mandatory Selfie + GPS Modal for ASM On-Field punches */}
+      {employee && selfieModalAction && (
+        <PunchSelfieModal
+          open={Boolean(selfieModalAction)}
+          onClose={() => setSelfieModalAction(null)}
+          action={selfieModalAction}
+          tenantSlug={tenantSlug}
+          companyName={companyName}
+          employeeId={employee.id}
+          employeeName={`${employee.firstName} ${employee.lastName}`.trim()}
+          employeeCode={employee.employeeCode}
+          employeeEmail={employee.workEmail}
+          designationTitle={employee.designationTitle}
+          initialWorkMode={workMode}
+          onSuccess={(_rec, meta) => {
+            if (meta?.gps) setLastGps(meta.gps);
+            fetchAttendanceStatus();
+            window.dispatchEvent(new Event(ATTENDANCE_PUNCH_EVENT));
+          }}
+        />
+      )}
     </div>
   );
 }

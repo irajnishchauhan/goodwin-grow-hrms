@@ -26,7 +26,17 @@ import { useCurrentUser } from '@/lib/auth/useCurrentUser';
 import MonthlyAttendanceCalendar from '@/components/MonthlyAttendanceCalendar';
 import HighlightedHolidaysCard from '@/components/HighlightedHolidaysCard';
 import PunchSelfieModal from '@/components/PunchSelfieModal';
-import { captureQuickGps, buildPunchWhatsAppText, openWhatsAppShare, GpsLocationProof } from '@/lib/punchProof';
+import {
+  captureMandatoryGps,
+  buildPunchWhatsAppText,
+  openWhatsAppShare,
+  GpsLocationProof,
+  PunchWorkMode,
+  isAsmEmployee,
+  parseGpsFromNotes,
+  parseWorkModeFromNotes,
+  hasSelfieFromNotes
+} from '@/lib/punchProof';
 import { downloadPayslipPDF } from '@/lib/pdf/generatePayslipPDF';
 import { downloadDocumentPDF } from '@/lib/pdf/generateDocumentPDF';
 
@@ -63,7 +73,11 @@ export default function EmployeeSelfServiceDashboard() {
   const [clockOutTime, setClockOutTime] = useState<string | null>(null);
   const [punchLoading, setPunchLoading] = useState(false);
   const [punchMessage, setPunchMessage] = useState<string | null>(null);
+  const [punchWorkMode, setPunchWorkMode] = useState<PunchWorkMode>('OFFICE');
   const [lastPunchGps, setLastPunchGps] = useState<GpsLocationProof | null>(null);
+  const [lastPunchWorkMode, setLastPunchWorkMode] = useState<PunchWorkMode>('OFFICE');
+  const [lastPunchHasSelfie, setLastPunchHasSelfie] = useState(false);
+  const [todayStatus, setTodayStatus] = useState<string | undefined>(undefined);
   const [selfieModalOpen, setSelfieModalOpen] = useState(false);
   const [receiptCopied, setReceiptCopied] = useState(false);
   const [calendarKey, setCalendarKey] = useState(0);
@@ -283,10 +297,16 @@ export default function EmployeeSelfServiceDashboard() {
           setIsClockedIn(!todayRec.clockOutTime);
           setClockInTime(todayRec.clockInTime || null);
           setClockOutTime(todayRec.clockOutTime || null);
+          setTodayStatus(todayRec.status);
+          const parsedGps = parseGpsFromNotes(todayRec.notes);
+          if (parsedGps) setLastPunchGps(parsedGps);
+          setLastPunchWorkMode(parseWorkModeFromNotes(todayRec.notes));
+          setLastPunchHasSelfie(hasSelfieFromNotes(todayRec.notes));
         } else {
           setIsClockedIn(false);
           setClockInTime(null);
           setClockOutTime(null);
+          setTodayStatus(undefined);
         }
       }
 
@@ -358,32 +378,31 @@ export default function EmployeeSelfServiceDashboard() {
 
   const handlePunch = async (action: 'IN' | 'OUT') => {
     if (!currentEmp) return;
-    setPunchLoading(true);
-    setPunchMessage(null);
 
-    const timeNow = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const prevIsClockedIn = isClockedIn;
-    const prevClockIn = clockInTime;
-    const prevClockOut = clockOutTime;
-
-    if (action === 'IN') {
-      setIsClockedIn(true);
-      setClockInTime(timeNow);
-      setClockOutTime(null);
-      setPunchMessage(`Clocked In at ${timeNow} (In Progress)`);
-    } else {
-      setIsClockedIn(false);
-      setClockOutTime(timeNow);
-      setPunchMessage(`Shift Complete (Punched Out at ${timeNow})`);
+    // ASM On-Field punches require live Selfie + GPS via modal
+    if (punchWorkMode === 'ON_FIELD' && isAsmEmployee(currentEmp.designationTitle)) {
+      setPunchMessage('ASM On-Field policy requires a live Selfie + GPS. Opening verification camera...');
+      setSelfieModalOpen(true);
+      return;
     }
 
+    setPunchLoading(true);
+    setPunchMessage('Detecting mandatory GPS location...');
+
     const now = new Date();
+    const timeNow = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const clientDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     const userTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
 
     try {
-      const gps = await captureQuickGps(2000);
-      if (gps) setLastPunchGps(gps);
+      const gpsResult = await captureMandatoryGps(7000);
+      if (!gpsResult.gps) {
+        setPunchMessage(
+          gpsResult.error || 'GPS is mandatory to punch. Please turn on Location/GPS and allow browser access.'
+        );
+        return;
+      }
+
       const res = await fetch(`/api/tenants/${tenantSlug}/attendance`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -391,17 +410,22 @@ export default function EmployeeSelfServiceDashboard() {
           employeeId: currentEmp.id,
           employeeEmail: currentEmp.workEmail,
           action,
-          notes: action === 'IN' ? 'Keka Web Punch-In' : 'Keka Web Punch-Out',
+          workMode: punchWorkMode,
+          notes: `${action === 'IN' ? 'Keka Web Punch-In' : 'Keka Web Punch-Out'}${punchWorkMode === 'ON_FIELD' ? ' (On Field)' : ''}`,
           clientTime: timeNow,
           clientDate,
           timezone: userTz,
-          gps
+          gps: gpsResult.gps
         })
       });
 
       const json = await res.json();
       if (json.success) {
         const returnedRec = json.data;
+        setLastPunchGps(gpsResult.gps);
+        setLastPunchWorkMode(punchWorkMode);
+        setLastPunchHasSelfie(false);
+        setTodayStatus(returnedRec?.status);
         if (action === 'IN') {
           setIsClockedIn(true);
           setClockInTime(returnedRec?.clockInTime || timeNow);
@@ -417,19 +441,13 @@ export default function EmployeeSelfServiceDashboard() {
         setCalendarKey((k) => k + 1);
         window.dispatchEvent(new Event('hrms-attendance-punch'));
       } else {
-        setIsClockedIn(prevIsClockedIn);
-        setClockInTime(prevClockIn);
-        setClockOutTime(prevClockOut);
         setPunchMessage(json.error || 'Failed to record punch.');
       }
     } catch (err) {
-      setIsClockedIn(prevIsClockedIn);
-      setClockInTime(prevClockIn);
-      setClockOutTime(prevClockOut);
       setPunchMessage('Failed to record punch. Please check your network connection.');
     } finally {
       setPunchLoading(false);
-      setTimeout(() => setPunchMessage(null), 6000);
+      setTimeout(() => setPunchMessage(null), 7000);
     }
   };
 
@@ -597,6 +615,32 @@ export default function EmployeeSelfServiceDashboard() {
 
         {/* Instant 1-Click Action Buttons for Everyone */}
         <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2.5">
+          {/* Work Mode Toggle (Office vs On Field) */}
+          <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => setPunchWorkMode('OFFICE')}
+              className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                punchWorkMode === 'OFFICE'
+                  ? 'bg-slate-900 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Office / Base
+            </button>
+            <button
+              type="button"
+              onClick={() => setPunchWorkMode('ON_FIELD')}
+              className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                punchWorkMode === 'ON_FIELD'
+                  ? 'bg-amber-600 text-white shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              On Field{isAsmEmployee(currentEmp.designationTitle) ? ' (Selfie Req.)' : ''}
+            </button>
+          </div>
+
           {!isClockedIn ? (
             <button
               type="button"
@@ -605,7 +649,7 @@ export default function EmployeeSelfServiceDashboard() {
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs transition-all cursor-pointer disabled:opacity-50"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>{punchLoading ? 'Clocking In...' : clockOutTime ? 'Clock In Again' : 'Clock In Now'}</span>
+              <span>{punchLoading ? 'Verifying GPS...' : clockOutTime ? 'Clock In Again' : 'Clock In Now'}</span>
             </button>
           ) : (
             <button
@@ -615,7 +659,7 @@ export default function EmployeeSelfServiceDashboard() {
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-xs transition-all cursor-pointer disabled:opacity-50"
             >
               <Clock className="w-4 h-4" />
-              <span>{punchLoading ? 'Clocking Out...' : 'Clock Out Now'}</span>
+              <span>{punchLoading ? 'Verifying GPS...' : 'Clock Out Now'}</span>
             </button>
           )}
 
@@ -642,7 +686,10 @@ export default function EmployeeSelfServiceDashboard() {
                     action: isClockedIn ? 'IN' : 'OUT',
                     clockInTime,
                     clockOutTime,
-                    gps: lastPunchGps
+                    status: todayStatus,
+                    workMode: lastPunchWorkMode,
+                    gps: lastPunchGps,
+                    hasSelfie: lastPunchHasSelfie
                   });
                   openWhatsAppShare(text);
                 }}
@@ -663,7 +710,10 @@ export default function EmployeeSelfServiceDashboard() {
                     action: isClockedIn ? 'IN' : 'OUT',
                     clockInTime,
                     clockOutTime,
-                    gps: lastPunchGps
+                    status: todayStatus,
+                    workMode: lastPunchWorkMode,
+                    gps: lastPunchGps,
+                    hasSelfie: lastPunchHasSelfie
                   });
                   try {
                     await navigator.clipboard.writeText(text);
@@ -1381,7 +1431,13 @@ export default function EmployeeSelfServiceDashboard() {
         employeeName={`${currentEmp.firstName} ${currentEmp.lastName}`.trim()}
         employeeCode={currentEmp.employeeCode}
         employeeEmail={currentEmp.workEmail}
-        onSuccess={(rec) => {
+        designationTitle={currentEmp.designationTitle}
+        initialWorkMode={punchWorkMode}
+        onSuccess={(rec, meta) => {
+          if (meta?.gps) setLastPunchGps(meta.gps);
+          if (meta?.workMode) setLastPunchWorkMode(meta.workMode);
+          setLastPunchHasSelfie(Boolean(meta?.hasSelfie));
+          if (rec?.status) setTodayStatus(rec.status);
           if (isClockedIn) {
             setIsClockedIn(false);
             setClockOutTime(rec?.clockOutTime || null);

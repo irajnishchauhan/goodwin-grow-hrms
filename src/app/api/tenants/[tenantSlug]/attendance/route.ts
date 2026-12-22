@@ -10,6 +10,7 @@ import {
   formatTimeInTimezone,
   formatTimeTo12Hour
 } from '@/lib/attendanceCalculator';
+import { isAsmEmployee, isValidGpsProof, PunchWorkMode } from '@/lib/punchProof';
 
 export const dynamic = 'force-dynamic';
 
@@ -363,14 +364,53 @@ export async function POST(
     db.clearExcludedAttendanceKey(tenant.id, effectiveEmpId, today);
 
     const gps = body.gps;
+    const workMode: PunchWorkMode = body.workMode === 'ON_FIELD' ? 'ON_FIELD' : 'OFFICE';
     const selfieDataUrl = typeof body.selfieDataUrl === 'string' && body.selfieDataUrl.startsWith('data:image/')
       ? body.selfieDataUrl.slice(0, 120000)
       : undefined;
 
-    const gpsNoteSuffix = gps && gps.label && !(notes || '').includes(gps.label)
-      ? ` · GPS ${gps.label}`
-      : '';
-    const finalNotes = `${notes || (action === 'IN' ? 'Web Clock-In' : 'Web Clock-Out')}${gpsNoteSuffix}`;
+    // Mandatory GPS enforcement: no employee punch allowed without valid GPS coordinates
+    if (!isValidGpsProof(gps)) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'GPS location is mandatory for attendance punch. Please turn on Location/GPS and allow browser access.'
+        },
+        { status: 400 }
+      );
+    }
+
+    // Mandatory Selfie enforcement for ASM when "On Field" is selected
+    if (workMode === 'ON_FIELD' && isAsmEmployee(emp.designationTitle) && !selfieDataUrl) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: 'Live selfie is mandatory for ASM when punching On Field. Please capture a selfie and try again.'
+        },
+        { status: 400 }
+      );
+    }
+
+    const normalizedGps = {
+      lat: Number(gps.lat.toFixed(5)),
+      lng: Number(gps.lng.toFixed(5)),
+      accuracy: typeof gps.accuracy === 'number' ? Math.round(gps.accuracy) : undefined,
+      label: gps.label || `${Number(gps.lat.toFixed(5))}, ${Number(gps.lng.toFixed(5))}`,
+      mapsUrl: gps.mapsUrl || `https://maps.google.com/?q=${Number(gps.lat.toFixed(5))},${Number(gps.lng.toFixed(5))}`
+    };
+
+    const baseNotes = notes || (action === 'IN' ? 'Web Clock-In' : 'Web Clock-Out');
+    const extraTags: string[] = [];
+    if (workMode === 'ON_FIELD' && !/on\s*field/i.test(baseNotes)) {
+      extraTags.push('On Field');
+    }
+    if (selfieDataUrl && !/selfie\s+verified/i.test(baseNotes)) {
+      extraTags.push('Selfie Verified');
+    }
+    if (!baseNotes.includes(normalizedGps.label)) {
+      extraTags.push(`GPS ${normalizedGps.label}`);
+    }
+    const finalNotes = extraTags.length > 0 ? `${baseNotes} · ${extraTags.join(' · ')}` : baseNotes;
 
     const record = db.recordPunch(
       tenant.id,
@@ -383,24 +423,23 @@ export async function POST(
     );
     await SupabaseStore.saveAttendance(record);
 
-    if (gps || selfieDataUrl) {
-      await SupabaseStore.saveResourceItem(
-        'punch_proof',
-        {
-          id: `proof-${effectiveEmpId}-${today}-${action}`,
-          tenantId: tenant.id,
-          employeeId: effectiveEmpId,
-          employeeName: `${emp.firstName} ${emp.lastName}`.trim(),
-          date: today,
-          action,
-          time: action === 'IN' ? record.clockInTime || clientTime : record.clockOutTime || clientTime,
-          gps: gps || undefined,
-          selfieDataUrl,
-          createdAt: new Date().toISOString()
-        },
-        emp.workEmail || 'employee@goodwingrow.ai'
-      );
-    }
+    await SupabaseStore.saveResourceItem(
+      'punch_proof',
+      {
+        id: `proof-${effectiveEmpId}-${today}-${action}`,
+        tenantId: tenant.id,
+        employeeId: effectiveEmpId,
+        employeeName: `${emp.firstName} ${emp.lastName}`.trim(),
+        date: today,
+        action,
+        time: action === 'IN' ? record.clockInTime || clientTime : record.clockOutTime || clientTime,
+        workMode,
+        gps: normalizedGps,
+        selfieDataUrl,
+        createdAt: new Date().toISOString()
+      },
+      emp.workEmail || 'employee@goodwingrow.ai'
+    );
 
     SupabaseStore.invalidate(tenant.id);
     SupabaseStore.invalidate(tenantSlug);
