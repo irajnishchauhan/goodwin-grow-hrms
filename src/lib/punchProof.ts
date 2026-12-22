@@ -125,17 +125,18 @@ function requestPositionOnce(
         clearTimeout(timer);
         resolve({ gps: null, code: err?.code, message: err?.message });
       },
-      { enableHighAccuracy, timeout: timeoutMs, maximumAge: 30000 }
+      { enableHighAccuracy, timeout: timeoutMs, maximumAge: enableHighAccuracy ? 30000 : 120000 }
     );
   });
 }
 
 /**
  * Mandatory GPS coordinate capture for attendance punches.
- * Tries high-accuracy GPS first and falls back to network/coarse location if needed.
- * Returns a clear user-facing error message when GPS is disabled or denied.
+ * Tries high-accuracy GPS first, and ALWAYS falls back to coarse/network location
+ * (helps Android 12+ devices where Chrome only has Approximate Location enabled).
+ * Uses the Permissions API to distinguish Chrome site-level blocks from Android OS-level blocks.
  */
-export async function captureMandatoryGps(timeoutMs: number = 7000): Promise<GpsCaptureResult> {
+export async function captureMandatoryGps(timeoutMs: number = 8000): Promise<GpsCaptureResult> {
   if (typeof window === 'undefined' || !('geolocation' in navigator)) {
     return {
       gps: null,
@@ -143,36 +144,50 @@ export async function captureMandatoryGps(timeoutMs: number = 7000): Promise<Gps
     };
   }
 
-  // First try high-accuracy GPS lock
+  // 1. Try high-accuracy GPS lock first
   const highAcc = await requestPositionOnce(true, Math.min(timeoutMs, 5000));
   if (highAcc.gps) {
     return { gps: highAcc.gps };
   }
 
-  // Permission denied — no point retrying with coarse mode
-  if (highAcc.code === 1) {
-    return {
-      gps: null,
-      error: 'Location permission denied. Please allow Location access in your browser settings and turn on GPS to punch.'
-    };
-  }
-
-  // Fallback to coarse/network location for indoor/desktop devices
+  // 2. Always try coarse/network location fallback (works even if Android "Use precise location" is OFF)
   const fallback = await requestPositionOnce(false, Math.min(timeoutMs, 5000));
   if (fallback.gps) {
     return { gps: fallback.gps };
   }
 
-  if (fallback.code === 1) {
+  // 3. Diagnose exact cause using navigator.permissions when available
+  let permState: string | null = null;
+  try {
+    if ('permissions' in navigator && typeof navigator.permissions.query === 'function') {
+      const status = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+      permState = status.state;
+    }
+  } catch {
+    // ignore permissions API errors on older Safari/WebViews
+  }
+
+  const errCode = fallback.code ?? highAcc.code;
+  const errDetail = (fallback.message || highAcc.message || '').trim();
+
+  if (errCode === 1) {
+    if (permState === 'granted') {
+      return {
+        gps: null,
+        error:
+          'Site Location is Allowed, but Phone GPS or Android Chrome App Location is OFF. Go to Phone Settings → Apps → Chrome → Permissions → Location → Allow while using app (and turn ON phone GPS).'
+      };
+    }
     return {
       gps: null,
-      error: 'Location permission denied. Please allow Location access in your browser settings and turn on GPS to punch.'
+      error:
+        'Location permission denied. Tap the icon left of the URL → Permissions → Location → Allow, AND check Phone Settings → Apps → Chrome → Permissions → Location is Allowed.'
     };
   }
 
   return {
     gps: null,
-    error: 'GPS location could not be detected. Please turn on your device GPS/Location service and try again.'
+    error: `GPS location could not be detected${errDetail ? ` (${errDetail})` : ''}. Please turn on your phone GPS/Location service and try again.`
   };
 }
 
